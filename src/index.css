@@ -1,0 +1,287 @@
+/* ============================================================================
+   SCADA Digital Twin - Industrial Design System & HMI Styling
+   Follows ISA-101 High-Performance HMI Guidelines
+   Stericon Pharma 3000L Sterile Manufacturing Plant
+============================================================================ */
+
+@import url('https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@400;500;600;700&family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap');
+
+:root {
+  /* Industrial Palette */
+  --scada-bg: #07090e;
+  --scada-surface: #0e131d;
+  --scada-surface-elevated: #151d2c;
+  --scada-surface-card: #111824;
+  --scada-surface-hover: #1c273a;
+  --scada-border: #1f2c42;
+  --scada-border-focus: #3b82f6;
+
+  /* HMI Color Standard */
+  --scada-emerald: #10b981;
+  --scada-emerald-glow: rgba(16, 185, 129, 0.25);
+  --scada-cyan: #06b6d4;
+  --scada-cyan-glow: rgba(6, 182, 212, 0.25);
+  --scada-blue: #3b82f6;
+  --scada-amber: #f59e0b;
+  --scada-amber-glow: rgba(245, 158, 11, 0.25);
+  --scada-rose: #f43f5e;
+  --scada-rose-glow: rgba(244, 63, 94, 0.35);
+  --scada-purple: #a855f7;
+
+  /* Utility Media Flow Colors */
+  --flow-wfi: #06b6d4;
+  --flow-steam: #fb923c;
+  --flow-product: #10b981;
+  --flow-nitrogen: #38bdf8;
+  --flow-drain: #64748b;
+  --flow-cip: #c084fc;
+
+  /* Typography */
+  --scada-text-main: #f1f5f9;
+  --scada-text-muted: #94a3b8;
+  --scada-text-dim: #64748b;
+  --font-hmi: 'Chakra Petch', sans-serif;
+  --font-sans: 'Inter', system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono', monospace;
+
+  /* Dimensions */
+  --header-height: 60px;
+  --nav-height: 48px;
+  --footer-height: 36px;
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html, body {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background-color: var(--scada-bg);
+  color: var(--scada-text-main);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+#root {
+  width: 100vw;
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  background-color: var(--scada-bg);
+  overflow: hidden;
+}
+
+/* Custom Industrial Scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: var(--scada-surface);
+}
+::-webkit-scrollbar-thumb {
+  background: var(--scada-border);
+  border-radius: 3px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #334668;
+}
+
+/* Pipe Fluid Animation */
+@keyframes pipeFlow {
+  from {
+    stroke-dashoffset: 40;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.pipe-active-wfi {
+  stroke: var(--flow-wfi);
+  stroke-dasharray: 6 4;
+  animation: pipeFlow 1.2s linear infinite;
+  filter: drop-shadow(0 0 4px rgba(6, 182, 212, 0.6));
+}
+
+.pipe-active-steam {
+  stroke: var(--flow-steam);
+  stroke-dasharray: 6 4;
+  animation: pipeFlow 0.8s linear infinite;
+  filter: drop-shadow(0 0 5px rgba(251, 146, 60, 0.7));
+}
+
+.pipe-active-product {
+  stroke: var(--flow-product);
+  stroke-dasharray: 6 4;
+  animation: pipeFlow 1.0s linear infinite;
+  filter: drop-shadow(0 0 4px rgba(16, 185, 129, 0.6));
+}
+
+.pipe-active-nitrogen {
+  stroke: var(--flow-nitrogen);
+  stroke-dasharray: 5 3;
+  animation: pipeFlow 0.9s linear infinite;
+  filter: drop-shadow(0 0 4px rgba(56, 189, 248, 0.6));
+}
+
+.pipe-active-drain {
+  stroke: var(--flow-drain);
+  stroke-dasharray: 4 4;
+  animation: pipeFlow 1.5s linear infinite;
+}
+
+.pipe-active-cip {
+  stroke: var(--flow-cip);
+  stroke-dasharray: 6 4;
+  animation: pipeFlow 1.1s linear infinite;
+  filter: drop-shadow(0 0 5px rgba(192, 132, 252, 0.6));
+}
+
+/* Alarm Beacon Pulsing */
+@keyframes alarmBeaconPulse {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+    box-shadow: 0 0 14px var(--scada-rose);
+  }
+  50% {
+    opacity: 0.35;
+    transform: scale(0.96);
+    box-shadow: 0 0 4px var(--scada-rose);
+  }
+}
+
+.alarm-flash {
+  animation: alarmBeaconPulse 0.9s infinite ease-in-out;
+}
+
+/* Rotating Pump / Mixer Impeller */
+@keyframes spinClockwise {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.animate-spin-industrial {
+  animation: spinClockwise 1.4s linear infinite;
+}
+
+.animate-spin-fast {
+  animation: spinClockwise 0.7s linear infinite;
+}
+
+/* Glassmorphism HMI Card */
+.scada-card {
+  background: var(--scada-surface-card);
+  border: 1px solid var(--scada-border);
+  border-radius: 8px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
+}
+
+.scada-card-glow {
+  background: var(--scada-surface-card);
+  border: 1px solid rgba(59, 130, 246, 0.3);
+  box-shadow: 0 0 20px rgba(59, 130, 246, 0.15);
+}
+
+/* Monospace Digital Readout Box */
+.scada-digital-box {
+  font-family: var(--font-mono);
+  background: #06080c;
+  border: 1px solid #1a2536;
+  border-radius: 4px;
+  padding: 4px 8px;
+  color: #38bdf8;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.5px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* SCADA Button Styles */
+.scada-btn {
+  font-family: var(--font-hmi);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.6px;
+  padding: 6px 14px;
+  border-radius: 6px;
+  border: 1px solid var(--scada-border);
+  background: var(--scada-surface-elevated);
+  color: var(--scada-text-main);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  transition: all 0.15s ease-in-out;
+  user-select: none;
+}
+
+.scada-btn:hover {
+  background: var(--scada-surface-hover);
+  border-color: #3b82f6;
+  color: #fff;
+  transform: translateY(-1px);
+}
+
+.scada-btn:active {
+  transform: translateY(1px);
+}
+
+.scada-btn-primary {
+  background: #1e3a8a;
+  border-color: #3b82f6;
+  color: #60a5fa;
+}
+
+.scada-btn-primary:hover {
+  background: #2563eb;
+  color: #fff;
+  box-shadow: 0 0 12px rgba(59, 130, 246, 0.4);
+}
+
+.scada-btn-danger {
+  background: #4c0519;
+  border-color: #e11d48;
+  color: #fda4af;
+}
+
+.scada-btn-danger:hover {
+  background: #e11d48;
+  color: #fff;
+  box-shadow: 0 0 14px rgba(225, 29, 72, 0.45);
+}
+
+.scada-btn-success {
+  background: #064e3b;
+  border-color: #059669;
+  color: #6ee7b7;
+}
+
+.scada-btn-success:hover {
+  background: #059669;
+  color: #fff;
+  box-shadow: 0 0 14px rgba(16, 185, 129, 0.4);
+}
+
+.scada-btn-amber {
+  background: #451a03;
+  border-color: #d97706;
+  color: #fcd34d;
+}
+
+.scada-btn-amber:hover {
+  background: #d97706;
+  color: #fff;
+  box-shadow: 0 0 12px rgba(217, 119, 6, 0.4);
+}
