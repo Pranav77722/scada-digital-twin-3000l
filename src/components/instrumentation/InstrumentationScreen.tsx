@@ -117,7 +117,7 @@ export const InstrumentationScreen: React.FC = () => {
               color: activeTab === 'equipment' ? '#60a5fa' : 'var(--scada-text-muted)',
             }}
           >
-            <Activity size={14} /> PUMPS & MIXERS
+            <Activity size={14} /> PUMPS, MIXERS &amp; FILTERS
           </button>
         </div>
       </div>
@@ -497,6 +497,65 @@ export const InstrumentationScreen: React.FC = () => {
                   </div>
                 );
               })}
+            </div>
+          </div>
+
+          {/* Cartridge Filtration Skid */}
+          <div className="scada-card" style={{ padding: '16px' }}>
+            <h3 style={{ fontSize: '15px', color: '#fff', fontFamily: 'var(--font-hmi)', marginBottom: '12px' }}>
+              STERILE CARTRIDGE FILTRATION SKID (F01 0.45µm, F02 0.22µm)
+            </h3>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))', gap: '12px' }}>
+              {Object.values(plant.filters).map((f) => (
+                <div
+                  key={f.id}
+                  onClick={() => setSelected({ type: 'filter', id: f.id })}
+                  style={{
+                    padding: '14px',
+                    borderRadius: '6px',
+                    background: '#090d14',
+                    border: f.isFlowing ? '1px solid #10b981' : '1px solid var(--scada-border)',
+                    cursor: 'pointer',
+                  }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <span style={{ fontSize: '15px', fontWeight: 700, fontFamily: 'var(--font-mono)', color: '#fff' }}>
+                      {f.id} ({f.micronRating})
+                    </span>
+                    <span
+                      style={{
+                        fontSize: '10px',
+                        fontWeight: 700,
+                        padding: '2px 8px',
+                        borderRadius: '4px',
+                        background: f.isSterilized ? '#064e3b' : '#1e293b',
+                        color: f.isSterilized ? '#6ee7b7' : '#fbbf24',
+                      }}
+                    >
+                      {f.isSterilized ? 'STERILIZED' : 'UNSTERILIZED'}
+                    </span>
+                  </div>
+
+                  <div style={{ fontSize: '11px', color: 'var(--scada-text-muted)', margin: '4px 0 10px 0' }}>
+                    {f.description}
+                  </div>
+
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
+                    <div>
+                      <div style={{ fontSize: '10px', color: 'var(--scada-text-dim)' }}>FLOW / ΔP</div>
+                      <div style={{ fontSize: '16px', fontWeight: 700, fontFamily: 'var(--font-mono)', color: f.isFlowing ? '#10b981' : '#94a3b8' }}>
+                        {f.flowRateLPerSec.toFixed(1)} L/s • ΔP {f.differentialPressure.toFixed(2)} Bar
+                      </div>
+                    </div>
+                    <div style={{ textAlign: 'right' }}>
+                      <div style={{ fontSize: '10px', color: 'var(--scada-text-dim)' }}>TEMP / FOULING</div>
+                      <div style={{ fontSize: '14px', fontFamily: 'var(--font-mono)', color: '#38bdf8' }}>
+                        {f.temperature.toFixed(1)} °C • {f.foulingPercent.toFixed(1)}%
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              ))}
             </div>
           </div>
         </div>

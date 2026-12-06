@@ -5,7 +5,7 @@
 
 import { create } from 'zustand';
 import type {
-  PlantState, PageId, BatchReport
+  PlantState, PageId, BatchReport, FilterId
 } from '../types';
 import { simulationEngine } from '../simulation/simulationEngine';
 
@@ -28,7 +28,7 @@ export interface TrendHistoryRecord {
 interface ScadaStoreState {
   plant: PlantState;
   activePage: PageId;
-  selectedEquipment: { type: 'vessel' | 'valve' | 'pump' | 'mixer' | 'sensor'; id: string } | null;
+  selectedEquipment: { type: 'vessel' | 'valve' | 'pump' | 'mixer' | 'sensor' | 'filter'; id: string } | null;
   trendHistory: TrendHistoryRecord[];
   accumulatedF0: number;
   batchReports: BatchReport[];
@@ -36,7 +36,7 @@ interface ScadaStoreState {
 
   // Navigation & UI
   setActivePage: (page: PageId) => void;
-  setSelectedEquipment: (item: { type: 'vessel' | 'valve' | 'pump' | 'mixer' | 'sensor'; id: string } | null) => void;
+  setSelectedEquipment: (item: { type: 'vessel' | 'valve' | 'pump' | 'mixer' | 'sensor' | 'filter'; id: string } | null) => void;
   toggleAudioAlerts: () => void;
 
   // Process Sequences
@@ -56,11 +56,15 @@ interface ScadaStoreState {
   ackAllAlarms: () => void;
   clearAlarm: (id: string) => void;
 
-  // Engine Config
+  // Engine Config & Sterile Controls
   setSpeed: (speed: number) => void;
   togglePause: () => void;
   setMode: (mode: 'auto' | 'manual') => void;
-  loadPreset: (preset: 'clean' | 'sip_active' | 'batch_ready' | 'fault_overpressure') => void;
+  setSterileMode: (enabled: boolean) => void;
+  activateSterileReady: () => void;
+  flushFilter: (id: FilterId) => void;
+  runFilterIntegrityTest: (id: FilterId) => void;
+  loadPreset: (preset: 'clean' | 'sip_active' | 'batch_ready' | 'sterile_filtration' | 'fault_overpressure') => void;
 
   // Internal Tick
   tick: (deltaMs: number) => void;
@@ -146,6 +150,29 @@ export const useScadaStore = create<ScadaStoreState>((set, get) => ({
 
   setMode: (mode) => {
     simulationEngine.setOperatingMode(mode);
+    set({ plant: { ...simulationEngine.getState() } });
+  },
+
+  setSterileMode: (enabled) => {
+    simulationEngine.setSterileMode(enabled);
+    set({ plant: { ...simulationEngine.getState() } });
+  },
+
+  activateSterileReady: () => {
+    simulationEngine.activateSterileReady();
+    set({
+      plant: { ...simulationEngine.getState() },
+      accumulatedF0: simulationEngine.getAccumulatedF0(),
+    });
+  },
+
+  flushFilter: (id) => {
+    simulationEngine.flushFilter(id);
+    set({ plant: { ...simulationEngine.getState() } });
+  },
+
+  runFilterIntegrityTest: (id) => {
+    simulationEngine.runFilterIntegrityTest(id);
     set({ plant: { ...simulationEngine.getState() } });
   },
 

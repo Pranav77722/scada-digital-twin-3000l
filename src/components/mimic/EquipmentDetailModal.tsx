@@ -4,7 +4,7 @@
 
 import React from 'react';
 import { X, Play, Square, ShieldCheck } from 'lucide-react';
-import type { VesselId } from '../../types';
+import type { VesselId, FilterId } from '../../types';
 import { useScadaStore } from '../../store/useScadaStore';
 import { scadaAudio } from '../../utils/soundEffects';
 
@@ -15,6 +15,9 @@ export const EquipmentDetailModal: React.FC = () => {
   const setValve = useScadaStore((s) => s.setValve);
   const setPump = useScadaStore((s) => s.setPump);
   const setMixer = useScadaStore((s) => s.setMixer);
+  const setMode = useScadaStore((s) => s.setMode);
+  const flushFilter = useScadaStore((s) => s.flushFilter);
+  const runFilterIntegrityTest = useScadaStore((s) => s.runFilterIntegrityTest);
 
   if (!selected) return null;
 
@@ -109,6 +112,7 @@ export const EquipmentDetailModal: React.FC = () => {
               style={{
                 display: 'flex',
                 alignItems: 'center',
+                justifyContent: 'space-between',
                 gap: '8px',
                 padding: '8px 12px',
                 background: '#172554',
@@ -119,8 +123,20 @@ export const EquipmentDetailModal: React.FC = () => {
                 marginBottom: '14px',
               }}
             >
-              <ShieldCheck size={16} />
-              <span>Plant is in <strong>AUTO</strong> mode. Switch to <strong>MANUAL</strong> in the top header for operator overrides.</span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <ShieldCheck size={16} />
+                <span>Plant is in <strong>AUTO</strong> mode. Switch to <strong>MANUAL</strong> to operate directly.</span>
+              </div>
+              <button
+                onClick={() => {
+                  scadaAudio.playClick();
+                  setMode('manual');
+                }}
+                className="scada-btn scada-btn-amber"
+                style={{ padding: '3px 8px', fontSize: '11px', whiteSpace: 'nowrap' }}
+              >
+                MANUAL MODE
+              </button>
             </div>
           )}
 
@@ -404,6 +420,94 @@ export const EquipmentDetailModal: React.FC = () => {
                     style={{ flex: 1, justifyContent: 'center', opacity: !isManualMode ? 0.5 : 1 }}
                   >
                     <Square size={14} /> STOP AGITATOR
+                  </button>
+                </div>
+              </div>
+            );
+          })()}
+
+          {/* Type: FILTER */}
+          {type === 'filter' && plant.filters[id as FilterId] && (() => {
+            const f = plant.filters[id as FilterId];
+            return (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                <div>
+                  <h4 style={{ color: '#fff', fontSize: '15px', marginBottom: '2px' }}>
+                    {f.name} ({f.micronRating})
+                  </h4>
+                  <p style={{ color: 'var(--scada-text-muted)', fontSize: '12px' }}>{f.description}</p>
+                </div>
+
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '10px' }}>
+                  <div className="scada-digital-box" style={{ flexDirection: 'column', alignItems: 'flex-start', padding: '8px' }}>
+                    <span style={{ fontSize: '10px', color: 'var(--scada-text-dim)' }}>LIVE FLOW RATE</span>
+                    <span style={{ fontSize: '16px', color: f.isFlowing ? '#10b981' : '#64748b' }}>
+                      {f.flowRateLPerSec.toFixed(1)} L/s
+                    </span>
+                  </div>
+
+                  <div className="scada-digital-box" style={{ flexDirection: 'column', alignItems: 'flex-start', padding: '8px' }}>
+                    <span style={{ fontSize: '10px', color: 'var(--scada-text-dim)' }}>DIFFERENTIAL PRESSURE (ΔP)</span>
+                    <span style={{ fontSize: '16px', color: f.differentialPressure > 0.6 ? '#f43f5e' : '#38bdf8' }}>
+                      {f.differentialPressure.toFixed(2)} Bar
+                    </span>
+                  </div>
+
+                  <div className="scada-digital-box" style={{ flexDirection: 'column', alignItems: 'flex-start', padding: '8px' }}>
+                    <span style={{ fontSize: '10px', color: 'var(--scada-text-dim)' }}>INLET / OUTLET PRESSURE</span>
+                    <span style={{ fontSize: '15px', color: '#38bdf8' }}>
+                      {f.inletPressure.toFixed(2)} / {f.outletPressure.toFixed(2)} Bar
+                    </span>
+                  </div>
+
+                  <div className="scada-digital-box" style={{ flexDirection: 'column', alignItems: 'flex-start', padding: '8px' }}>
+                    <span style={{ fontSize: '10px', color: 'var(--scada-text-dim)' }}>TEMP / FOULING</span>
+                    <span style={{ fontSize: '15px', color: f.temperature >= 100 ? '#fb923c' : '#10b981' }}>
+                      {f.temperature.toFixed(1)} °C • {f.foulingPercent.toFixed(1)}%
+                    </span>
+                  </div>
+                </div>
+
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    padding: '8px 12px',
+                    background: '#07090e',
+                    borderRadius: '6px',
+                    border: '1px solid var(--scada-border)',
+                    fontSize: '12px',
+                  }}
+                >
+                  <span style={{ color: 'var(--scada-text-muted)' }}>Sterility &amp; Integrity:</span>
+                  <span style={{ fontWeight: 700, color: f.isSterilized && f.integrityPassed ? '#10b981' : '#f59e0b' }}>
+                    {f.isSterilized ? 'STERILIZED (SIP)' : 'UNSTERILIZED'} • {f.integrityPassed ? 'INTEGRITY PASS' : 'CHECK'}
+                  </span>
+                </div>
+
+                <div style={{ display: 'flex', gap: '10px' }}>
+                  <button
+                    disabled={!isManualMode}
+                    onClick={() => {
+                      scadaAudio.playClick();
+                      flushFilter(f.id);
+                    }}
+                    className="scada-btn scada-btn-primary"
+                    style={{ flex: 1, justifyContent: 'center', opacity: !isManualMode ? 0.5 : 1 }}
+                  >
+                    FLUSH / CLEAN FILTER
+                  </button>
+                  <button
+                    disabled={!isManualMode}
+                    onClick={() => {
+                      scadaAudio.playClick();
+                      runFilterIntegrityTest(f.id);
+                    }}
+                    className="scada-btn scada-btn-success"
+                    style={{ flex: 1, justifyContent: 'center', opacity: !isManualMode ? 0.5 : 1 }}
+                  >
+                    STERILIZE &amp; TEST
                   </button>
                 </div>
               </div>

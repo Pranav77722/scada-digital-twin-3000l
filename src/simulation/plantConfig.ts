@@ -5,7 +5,8 @@
 
 import type {
   VesselConfig, VesselId, SensorConfig, Valve, Pump, Mixer,
-  Interlock, SimulationConfig, ProcessParameter
+  Interlock, SimulationConfig, ProcessParameter,
+  FilterId, FilterState, FlowTelemetry
 } from '../types';
 
 // --- Vessel Configurations (FDS Section 1) ---
@@ -80,7 +81,7 @@ export const SENSOR_CONFIGS: SensorConfig[] = [
   { id: 'PH01', type: 'ph', description: 'pH Sensor for Manufacturing 3KL Vessel', unit: 'pH', minRange: 0, maxRange: 14, vessel: 'MV01' },
 
   // Conductivity Sensors (0-20 mS/cm, FDS Engineering Setting)
-  { id: 'CS01', type: 'conductivity', description: 'Conductivity Sensor for MFG and HLT Vessel', unit: 'mS/cm', minRange: 0, maxRange: 20 },
+  { id: 'CS01', type: 'conductivity', description: 'Conductivity Sensor for MFG and HLT Vessel', unit: 'mS/cm', minRange: 0, maxRange: 20, vessel: 'MV01' },
   { id: 'CS02', type: 'conductivity', description: 'Conductivity Sensor for Buffer Vessel', unit: 'mS/cm', minRange: 0, maxRange: 20 },
 ];
 
@@ -94,65 +95,62 @@ export const ALARM_SETTINGS = {
 };
 
 // --- Key Valve Definitions (FDS Section 2.8.3 - representative subset) ---
-// The FDS documents PV01-PV208. We model the key ones used in processes.
+// Unified valve bank matching P&ID mimic, 3D Digital Twin, and Process Sequences.
 export function createInitialValves(): Record<string, Valve> {
   const valves: Record<string, Valve> = {};
-  
-  // Create representative valves for each vessel/system
+
   const keyValves: Array<{ id: string; description: string; vessel?: VesselId }> = [
-    // MV01 valves
-    { id: 'PV01', description: 'MV01 WFI Inlet', vessel: 'MV01' },
-    { id: 'PV02', description: 'MV01 Steam Inlet', vessel: 'MV01' },
-    { id: 'PV03', description: 'MV01 N2 Inlet', vessel: 'MV01' },
-    { id: 'PV04', description: 'MV01 Air Inlet', vessel: 'MV01' },
-    { id: 'PV05', description: 'MV01 Vent Valve', vessel: 'MV01' },
-    { id: 'PV06', description: 'MV01 Drain Valve', vessel: 'MV01' },
-    { id: 'PV07', description: 'MV01 Bottom Outlet', vessel: 'MV01' },
-    { id: 'PV08', description: 'MV01 Transfer Out', vessel: 'MV01' },
-    { id: 'PV13', description: 'MV01 Pressure Control', vessel: 'MV01' },
-    { id: 'PV16', description: 'MV01 CIP Supply', vessel: 'MV01' },
-    { id: 'PV18', description: 'MV01 CIP Return', vessel: 'MV01' },
-    // MV02 valves
-    { id: 'PV30', description: 'MV02 WFI Inlet', vessel: 'MV02' },
-    { id: 'PV31', description: 'MV02 Steam Inlet', vessel: 'MV02' },
-    { id: 'PV32', description: 'MV02 Drain', vessel: 'MV02' },
-    { id: 'PV33', description: 'MV02 Transfer', vessel: 'MV02' },
-    // Cartridge filter valves
-    { id: 'PV35', description: 'Cartridge Filter Inlet' },
-    { id: 'PV36', description: 'Cartridge Filter Outlet' },
-    { id: 'PV38', description: 'Filter Drain 1' },
-    { id: 'PV39', description: 'Filter Drain 2' },
-    { id: 'PV40', description: 'Filter Bypass' },
-    { id: 'PV41', description: 'Filter Vent' },
-    // Steam supply valve
-    { id: 'PV84', description: 'Steam Supply Control' },
-    { id: 'PV85', description: 'Compressed Air Supply' },
-    // HV01 valves
-    { id: 'PV92', description: 'HV01 Bottom Valve', vessel: 'HV01' },
-    { id: 'PV94', description: 'HV01 Vent', vessel: 'HV01' },
-    { id: 'PV95', description: 'HV01 Pressure Control / Air Inlet', vessel: 'HV01' },
-    { id: 'PV97', description: 'HV01 Steam Inlet', vessel: 'HV01' },
-    { id: 'PV100', description: 'HV01 Drain', vessel: 'HV01' },
-    { id: 'PV101', description: 'HV01 CIP Supply', vessel: 'HV01' },
-    { id: 'PV115', description: 'HV01 Jacket CW Inlet', vessel: 'HV01' },
-    { id: 'PV117', description: 'HV01 Jacket Drain', vessel: 'HV01' },
-    { id: 'PV118', description: 'HV01 Jacket CW Outlet', vessel: 'HV01' },
-    { id: 'PV119', description: 'HV01 Jacket Valve', vessel: 'HV01' },
-    // HV02 valves
-    { id: 'PV133', description: 'HV02 N2 Inlet', vessel: 'HV02' },
-    { id: 'PV134', description: 'HV02 Pressure Control', vessel: 'HV02' },
-    { id: 'PV135', description: 'HV02 Air/Pressure Inlet', vessel: 'HV02' },
-    { id: 'PV136', description: 'HV02 Vent', vessel: 'HV02' },
-    { id: 'PV139', description: 'HV02 Drain', vessel: 'HV02' },
-    { id: 'PV141', description: 'HV02 Vent Valve', vessel: 'HV02' },
-    { id: 'PV145', description: 'HV02 Transfer', vessel: 'HV02' },
-    // Product transfer / Buffer
-    { id: 'PV159', description: 'Product Transfer Line 1' },
-    { id: 'PV160', description: 'Product Transfer Line 2' },
-    { id: 'PV161', description: 'Product Transfer Line 3' },
-    { id: 'PV171', description: 'Buffer Vessel Inlet' },
+    // MV01 (3000L Manufacturing Vessel) valves
+    { id: 'PV01', description: 'MV01 Sterile N2 / Air Pressurization Inlet', vessel: 'MV01' },
+    { id: 'PV02', description: 'MV01 Sterile Vent Valve', vessel: 'MV01' },
+    { id: 'PV03', description: 'MV01 Bottom Product Outlet (to CFP01)', vessel: 'MV01' },
+    { id: 'PV04', description: 'MV01 Process Air Inlet', vessel: 'MV01' },
+    { id: 'PV05', description: 'MV01 Bottom Drain / Condensate Trap', vessel: 'MV01' },
+    { id: 'PV06', description: 'MV01 Condensate Trap Bleed 2', vessel: 'MV01' },
+    { id: 'PV07', description: 'MV01 Steam Trap Outlet', vessel: 'MV01' },
+    { id: 'PV08', description: 'MV01 Sterile N2 Blanket Supply', vessel: 'MV01' },
+    { id: 'PV10', description: 'MV01 WFI Water Supply Inlet', vessel: 'MV01' },
+    { id: 'PV12', description: 'MV01 Drain Line Purge Valve', vessel: 'MV01' },
+    { id: 'PV13', description: 'MV01 Pressure Control Valve', vessel: 'MV01' },
+    { id: 'PV14', description: 'MV01 Direct Pure Steam Top Spray (SIP)', vessel: 'MV01' },
+    { id: 'PV15', description: 'MV01 Direct Pure Steam Bottom Injection (SIP)', vessel: 'MV01' },
+    { id: 'PV16', description: 'MV01 CIP Spray Ball / Steam Return', vessel: 'MV01' },
+    { id: 'PV18', description: 'MV01 CIP Recirculation Return Valve', vessel: 'MV01' },
+    { id: 'PV19', description: 'MV01 Jacket Heating Steam Valve', vessel: 'MV01' },
+    { id: 'PV20', description: 'MV01 Jacket Chilled Water Inlet', vessel: 'MV01' },
+    { id: 'PV21', description: 'MV01 Jacket Chilled Water Return', vessel: 'MV01' },
+    // MV02 (500L Makeup Vessel) valves
+    { id: 'PV24', description: 'MV02 WFI Supply Inlet', vessel: 'MV02' },
+    { id: 'PV25', description: 'MV02 to MV01 Makeup Transfer Valve', vessel: 'MV02' },
+    { id: 'PV26', description: 'MV02 Transfer Block Valve', vessel: 'MV02' },
+    { id: 'PV27', description: 'MV02 Makeup Addition Valve', vessel: 'MV02' },
+    { id: 'PV28', description: 'MV02 Bottom Drain Valve', vessel: 'MV02' },
+    { id: 'PV32', description: 'MV02 Sterile Vent / Depressurization Valve', vessel: 'MV02' },
+    // Cartridge filter skid (F01 & F02) valves
+    { id: 'PV30', description: 'Filter-1 (F01 0.45um) Inlet Valve' },
+    { id: 'PV31', description: 'Filter-2 (F02 0.22um) Inlet Valve' },
+    { id: 'PV35', description: 'Filter Skid Pure Steam SIP Inlet' },
+    { id: 'PV36', description: 'Cartridge Filter Outlet Isolation' },
+    { id: 'PV38', description: 'Filter-1 (F01) Condensate / Sample Drain' },
+    { id: 'PV39', description: 'Filter-2 (F02) Condensate / Sample Drain' },
+    // Holding Vessels HV01 & HV02 and Filling Line transfer valves
+    { id: 'PV40', description: 'Holding Vessel HV01 Feed Inlet Valve', vessel: 'HV01' },
+    { id: 'PV41', description: 'Holding Vessel HV02 Feed Inlet Valve', vessel: 'HV02' },
+    { id: 'PV42', description: 'Transfer Header N2 Blowdown Valve' },
+    { id: 'PV50', description: 'HV01 Product Outlet (to CFP02)', vessel: 'HV01' },
+    { id: 'PV51', description: 'HV02 Product Outlet (to CFP02)', vessel: 'HV02' },
+    { id: 'PV52', description: 'Filling Line Supply Isolation Valve' },
+    // Steam / Air utility & Holding Vessel ancillary valves
+    { id: 'PV84', description: 'Main Pure Steam Header Control' },
+    { id: 'PV85', description: 'Compressed Utility Air Supply' },
+    { id: 'PV94', description: 'HV01 Sterile Vent Valve', vessel: 'HV01' },
+    { id: 'PV95', description: 'HV01 Sterile N2 Blanket Valve', vessel: 'HV01' },
+    { id: 'PV100', description: 'HV01 Bottom Drain Valve', vessel: 'HV01' },
+    { id: 'PV135', description: 'HV02 Sterile N2 Blanket Valve', vessel: 'HV02' },
+    { id: 'PV136', description: 'HV02 Sterile Vent Valve', vessel: 'HV02' },
+    { id: 'PV139', description: 'HV02 Bottom Drain Valve', vessel: 'HV02' },
   ];
-  
+
   for (const v of keyValves) {
     valves[v.id] = {
       id: v.id,
@@ -164,8 +162,77 @@ export function createInitialValves(): Record<string, Valve> {
       transitTimeMs: 1500,
     };
   }
-  
+
   return valves;
+}
+
+// --- Cartridge Filter Skid Configurations (F01 & F02) ---
+export function createInitialFilters(): Record<FilterId, FilterState> {
+  return {
+    F01: {
+      id: 'F01',
+      name: 'Prefilter Cartridge F01',
+      micronRating: '0.45 µm',
+      description: 'Sanitary Clarifying Prefilter Housing (0.45 µm PES Membrane)',
+      flowRateLPerSec: 0,
+      inletPressure: 0.05,
+      outletPressure: 0.05,
+      differentialPressure: 0,
+      temperature: 24.0,
+      isSterilized: false,
+      integrityPassed: true,
+      foulingPercent: 4,
+      isFlowing: false,
+      cumulativeVolumeL: 0,
+    },
+    F02: {
+      id: 'F02',
+      name: 'Sterilizing Filter F02',
+      micronRating: '0.22 µm',
+      description: 'Final Sterilizing-Grade Membrane Filter Housing (0.22 µm PVDF)',
+      flowRateLPerSec: 0,
+      inletPressure: 0.05,
+      outletPressure: 0.05,
+      differentialPressure: 0,
+      temperature: 24.0,
+      isSterilized: false,
+      integrityPassed: true,
+      foulingPercent: 2,
+      isFlowing: false,
+      cumulativeVolumeL: 0,
+    },
+  };
+}
+
+// --- Initial Flow Telemetry ---
+export function createInitialFlows(): FlowTelemetry {
+  return {
+    wfiToMv01: 0,
+    wfiToMv02: 0,
+    steamToMv01: false,
+    jacketSteamMv01: false,
+    coolingWaterMv01: false,
+    steamToFilters: false,
+    nitrogenToMv01: false,
+    nitrogenToHv: false,
+    mv02ToMv01: 0,
+    mv01Drain: 0,
+    mv02Drain: 0,
+    mv01ToPump: 0,
+    throughFilter1: 0,
+    throughFilter2: 0,
+    filter1Drain: 0,
+    filter2Drain: 0,
+    filterToHv01: 0,
+    filterToHv02: 0,
+    cipRecirculation: 0,
+    hv01ToPump: 0,
+    hv02ToPump: 0,
+    toFillingLine: 0,
+    hv01Drain: 0,
+    hv02Drain: 0,
+    fillingTotalL: 0,
+  };
 }
 
 // --- Pump Configurations (FDS Section 2.8.1/2.8.2) ---
@@ -173,9 +240,9 @@ export function createInitialPumps(): Record<string, Pump> {
   return {
     CFP01: {
       id: 'CFP01',
-      description: 'Centrifugal Pump 01 - MFG to Filter',
+      description: 'Centrifugal Pump 01 - MFG to Filter Skid',
       state: 'stopped',
-      speedSetpoint: 0,
+      speedSetpoint: 1800,
       speedActual: 0,
       vfdReady: true,
       tripFault: false,
@@ -183,9 +250,9 @@ export function createInitialPumps(): Record<string, Pump> {
     },
     CFP02: {
       id: 'CFP02',
-      description: 'Centrifugal Pump 02 - Filter to HV01',
+      description: 'Centrifugal Pump 02 - Holding Vessels to Filling Line',
       state: 'stopped',
-      speedSetpoint: 0,
+      speedSetpoint: 1800,
       speedActual: 0,
       vfdReady: true,
       tripFault: false,
@@ -193,9 +260,9 @@ export function createInitialPumps(): Record<string, Pump> {
     },
     CFP03: {
       id: 'CFP03',
-      description: 'Centrifugal Pump 03 - HV to Buffer',
+      description: 'Centrifugal Pump 03 - Buffer / Recirculation Assist',
       state: 'stopped',
-      speedSetpoint: 0,
+      speedSetpoint: 1500,
       speedActual: 0,
       vfdReady: true,
       tripFault: false,
@@ -209,9 +276,9 @@ export function createInitialMixers(): Record<string, Mixer> {
   return {
     MM01: {
       id: 'MM01',
-      description: 'Manufacturing Vessel Mixer',
+      description: 'Manufacturing Vessel Agitator Motor',
       state: 'stopped',
-      speedSetpoint: 0,
+      speedSetpoint: 120,
       speedActual: 0,
       vfdReady: true,
       tripFault: false,
@@ -219,9 +286,9 @@ export function createInitialMixers(): Record<string, Mixer> {
     },
     MM02: {
       id: 'MM02',
-      description: 'Makeup Vessel Mixer',
+      description: 'Makeup Vessel Agitator Motor',
       state: 'stopped',
-      speedSetpoint: 0,
+      speedSetpoint: 150,
       speedActual: 0,
       vfdReady: true,
       tripFault: false,
@@ -233,8 +300,8 @@ export function createInitialMixers(): Record<string, Mixer> {
 // --- Default Simulation Configuration ---
 export const DEFAULT_SIMULATION_CONFIG: SimulationConfig = {
   speed: 1,
-  isPaused: true,
-  isRunning: false,
+  isPaused: false,
+  isRunning: true,
   tickIntervalMs: 100,    // 10 Hz fixed timestep
   fillRateLPerSec: 25,    // SIMULATION VALUE: ~25 L/s fill rate
   drainRateLPerSec: 20,   // SIMULATION VALUE: ~20 L/s drain rate
@@ -417,6 +484,8 @@ export const FDS_ALARM_DEFINITIONS = [
   { id: 'ALM014', text: 'VALVE BANK V1 COMMUNICATION FAULT', action: 'Check communication cables' },
   { id: 'ALM015', text: 'VALVE BANK V2 COMMUNICATION FAULT', action: 'Check communication cables' },
   { id: 'ALM018', text: 'MAIN POWER FAILURE', action: 'Check PSR/Incomer supply' },
+  { id: 'ALM019', text: 'STERILE BARRIER / SIP NOT VERIFIED', action: 'Run SIP cycle or enable Sterile Ready before aseptic transfer' },
+  { id: 'ALM020', text: 'DOWNSTREAM LINE DEADHEAD / FILTER DP HIGH', action: 'Open downstream filter/tank valves (PV30, PV31, PV40/41) or flush filter' },
   { id: 'ALM047', text: 'PT01 HIGH ALARM', action: 'Check MFG Vessel Pressure' },
   { id: 'ALM048', text: 'PT02 HIGH ALARM', action: 'Check Makeup Vessel Pressure' },
   { id: 'ALM049', text: 'PT03 HIGH ALARM', action: 'Check line Pressure' },

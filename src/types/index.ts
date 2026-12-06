@@ -5,6 +5,52 @@
 
 // --- Equipment Identifiers (FDS Section 1) ---
 export type VesselId = 'MV01' | 'MV02' | 'HV01' | 'HV02';
+export type FilterId = 'F01' | 'F02';
+
+export interface FilterState {
+  id: FilterId;
+  name: string;
+  micronRating: string;
+  description: string;
+  flowRateLPerSec: number;
+  inletPressure: number;
+  outletPressure: number;
+  differentialPressure: number;
+  temperature: number;
+  isSterilized: boolean;
+  integrityPassed: boolean;
+  foulingPercent: number;
+  isFlowing: boolean;
+  cumulativeVolumeL: number;
+}
+
+export interface FlowTelemetry {
+  wfiToMv01: number;
+  wfiToMv02: number;
+  steamToMv01: boolean;
+  jacketSteamMv01: boolean;
+  coolingWaterMv01: boolean;
+  steamToFilters: boolean;
+  nitrogenToMv01: boolean;
+  nitrogenToHv: boolean;
+  mv02ToMv01: number;
+  mv01Drain: number;
+  mv02Drain: number;
+  mv01ToPump: number;
+  throughFilter1: number;
+  throughFilter2: number;
+  filter1Drain: number;
+  filter2Drain: number;
+  filterToHv01: number;
+  filterToHv02: number;
+  cipRecirculation: number;
+  hv01ToPump: number;
+  hv02ToPump: number;
+  toFillingLine: number;
+  hv01Drain: number;
+  hv02Drain: number;
+  fillingTotalL: number;
+}
 
 export interface VesselConfig {
   id: VesselId;
@@ -204,10 +250,12 @@ export interface SystemState {
 // --- Complete Plant State ---
 export interface PlantState {
   vessels: Record<VesselId, VesselState>;
+  filters: Record<FilterId, FilterState>;
   valves: Record<string, Valve>;
   pumps: Record<string, Pump>;
   mixers: Record<string, Mixer>;
   sensors: Record<string, SensorReading>;
+  flows: FlowTelemetry;
   alarms: Alarm[];
   processes: ProcessSequence[];
   interlocks: Interlock[];
@@ -215,6 +263,7 @@ export interface PlantState {
   system: SystemState;
   simulation: SimulationConfig;
   mode: 'auto' | 'manual';
+  sterileMode: boolean;
   simulationTime: number;   // Total elapsed simulation seconds
   lastTickTime: number;
 }

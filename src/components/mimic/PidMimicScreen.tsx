@@ -1,12 +1,11 @@
 // ============================================================================
 // Interactive P&ID Mimic Screen - ISA-101 High Performance SCADA Mimic
-// 3000L Sterile Manufacturing Plant (MV01, MV02, HV01, HV02, CFP01-03, Filters)
+// 3000L Sterile Manufacturing Plant (MV01, MV02, HV01, HV02, CFP01-02, F01-02)
 // ============================================================================
 
 import React, { useState } from 'react';
 import {
-  RotateCcw, ZoomIn, ZoomOut, Maximize2, Info, Droplets,
-  Flame, Wind, ArrowRight, Gauge, Activity
+  RotateCcw, ZoomIn, ZoomOut, Flame, ShieldCheck, Zap, Activity
 } from 'lucide-react';
 import { useScadaStore } from '../../store/useScadaStore';
 import { scadaAudio } from '../../utils/soundEffects';
@@ -14,6 +13,10 @@ import { scadaAudio } from '../../utils/soundEffects';
 export const PidMimicScreen: React.FC = () => {
   const plant = useScadaStore((s) => s.plant);
   const setSelected = useScadaStore((s) => s.setSelectedEquipment);
+  const setValve = useScadaStore((s) => s.setValve);
+  const setMode = useScadaStore((s) => s.setMode);
+  const setSterileMode = useScadaStore((s) => s.setSterileMode);
+  const activateSterileReady = useScadaStore((s) => s.activateSterileReady);
 
   const [zoom, setZoom] = useState<number>(1);
   const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
@@ -22,21 +25,48 @@ export const PidMimicScreen: React.FC = () => {
   const mv02 = plant.vessels.MV02;
   const hv01 = plant.vessels.HV01;
   const hv02 = plant.vessels.HV02;
+  const f01 = plant.filters.F01;
+  const f02 = plant.filters.F02;
 
   const valves = plant.valves;
   const pumps = plant.pumps;
   const mixers = plant.mixers;
-  const sensors = plant.sensors;
+  const flows = plant.flows;
+  const isManual = plant.mode === 'manual';
 
-  // Active Flow Calculations
-  const isWfiFlowing = valves.PV10?.actualState === 'open';
-  const isSteamFlowing = (valves.PV14?.actualState === 'open') || (valves.PV15?.actualState === 'open') || (valves.PV19?.actualState === 'open');
-  const isNitrogenFlowing = (valves.PV01?.actualState === 'open') || (valves.PV08?.actualState === 'open');
-  const isTransferFlowing = pumps.CFP01?.speedActual > 100 && valves.PV03?.actualState === 'open';
-  const isHvTransferFlowing = pumps.CFP02?.speedActual > 100 && valves.PV50?.actualState === 'open';
-  const isDrainFlowing = valves.PV05?.actualState === 'open';
+  // Exact physics-driven flow states
+  const isN2Mv01 = flows.nitrogenToMv01;
+  const isN2Hv = flows.nitrogenToHv;
+  const isWfiMv01 = flows.wfiToMv01 > 0;
+  const isWfiMv02 = flows.wfiToMv02 > 0;
+  const isSteamMv01 = flows.steamToMv01;
+  const isJacketSteam = flows.jacketSteamMv01;
+  const isCoolingMv01 = flows.coolingWaterMv01;
+  const isSteamFilters = flows.steamToFilters;
+  const isMv02ToMv01 = flows.mv02ToMv01 > 0;
+  const isMv01Drain = flows.mv01Drain > 0;
+  const isMv02Drain = flows.mv02Drain > 0;
+  const isCipFlow = flows.cipRecirculation > 0;
+  const isMv01ToPump = flows.mv01ToPump > 0;
+  const isFilter1Flow = flows.throughFilter1 > 0;
+  const isFilter2Flow = flows.throughFilter2 > 0;
+  const isF1Drain = flows.filter1Drain > 0;
+  const isF2Drain = flows.filter2Drain > 0;
+  const isToHv01 = flows.filterToHv01 > 0;
+  const isToHv02 = flows.filterToHv02 > 0;
+  const isHv01ToPump = flows.hv01ToPump > 0;
+  const isHv02ToPump = flows.hv02ToPump > 0;
+  const isToFilling = flows.toFillingLine > 0;
+  const isHv01Drain = flows.hv01Drain > 0;
+  const isHv02Drain = flows.hv02Drain > 0;
 
-  // Helper for valve badge color
+  const isDeadheadAtFilter1 =
+    pumps.CFP01?.speedActual > 200 &&
+    valves.PV03?.actualState === 'open' &&
+    mv01.level > 0 &&
+    valves.PV30?.actualState !== 'open' &&
+    !isCipFlow;
+
   const getValveColor = (vid: string) => {
     const v = valves[vid];
     if (!v) return '#475569';
@@ -44,6 +74,92 @@ export const PidMimicScreen: React.FC = () => {
     if (v.actualState === 'closed') return '#64748b';
     return '#f59e0b';
   };
+
+  const handleValveClick = (e: React.MouseEvent, vid: string) => {
+    e.stopPropagation();
+    scadaAudio.playClick();
+    if (isManual && !e.shiftKey) {
+      const currentOpen = valves[vid]?.actualState === 'open';
+      setValve(vid, !currentOpen);
+    } else {
+      setSelected({ type: 'valve', id: vid });
+    }
+  };
+
+  const renderValve = (
+    vid: string,
+    x: number,
+    y: number,
+    labelColor = '#e2e8f0',
+    labelPos: 'top' | 'bottom' | 'right' = 'top',
+    vertical = false
+  ) => {
+    const isOpen = valves[vid]?.actualState === 'open';
+    const fill = getValveColor(vid);
+    const labelX = labelPos === 'right' ? 24 : 10;
+    const labelY = labelPos === 'top' ? -5 : labelPos === 'bottom' ? 31 : 13;
+    const anchor = labelPos === 'right' ? 'start' : 'middle';
+
+    return (
+      <g
+        key={vid}
+        transform={`translate(${x}, ${y})`}
+        style={{ cursor: 'pointer' }}
+        onClick={(e) => handleValveClick(e, vid)}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          scadaAudio.playClick();
+          setSelected({ type: 'valve', id: vid });
+        }}
+      >
+        <title>
+          {vid}: {valves[vid]?.description || ''} ({isOpen ? 'OPEN' : 'CLOSED'}) —{' '}
+          {isManual ? 'Click to Toggle • Right-Click for Faceplate' : 'Click for Faceplate'}
+        </title>
+        <rect
+          x="-5"
+          y="-5"
+          width="30"
+          height="30"
+          rx="4"
+          fill="transparent"
+        />
+        <g transform={vertical ? 'rotate(90 10 10)' : undefined}>
+          <polygon
+            points="0,2 20,18 20,2 0,18"
+            fill={fill}
+            stroke={isOpen ? '#6ee7b7' : '#cbd5e1'}
+            strokeWidth="1.2"
+          />
+          <circle
+            cx="10"
+            cy="10"
+            r="3"
+            fill={isOpen ? '#ecfdf5' : '#0f172a'}
+            stroke={isOpen ? '#10b981' : '#64748b'}
+            strokeWidth="1"
+          />
+        </g>
+        <text
+          x={labelX}
+          y={labelY}
+          textAnchor={anchor}
+          fill={isOpen ? '#6ee7b7' : labelColor}
+          fontSize="9"
+          fontWeight="700"
+          fontFamily="var(--font-mono)"
+        >
+          {vid}
+        </text>
+      </g>
+    );
+  };
+
+  const activeFlowCount = [
+    isWfiMv01, isWfiMv02, isMv02ToMv01, isFilter1Flow, isFilter2Flow,
+    isToHv01, isToHv02, isToFilling, isCipFlow, isSteamMv01, isSteamFilters
+  ].filter(Boolean).length;
 
   return (
     <div
@@ -59,7 +175,7 @@ export const PidMimicScreen: React.FC = () => {
         flexDirection: 'column',
       }}
     >
-      {/* Mimic Top Toolbar */}
+      {/* Mimic Top-Left Toolbar */}
       <div
         style={{
           position: 'absolute',
@@ -68,7 +184,8 @@ export const PidMimicScreen: React.FC = () => {
           zIndex: 20,
           display: 'flex',
           alignItems: 'center',
-          gap: '12px',
+          gap: '10px',
+          flexWrap: 'wrap',
         }}
       >
         <div
@@ -80,13 +197,15 @@ export const PidMimicScreen: React.FC = () => {
             gap: '8px',
             fontSize: '12px',
             fontFamily: 'var(--font-hmi)',
-            background: 'rgba(14, 19, 29, 0.85)',
+            background: 'rgba(14, 19, 29, 0.88)',
             backdropFilter: 'blur(6px)',
           }}
         >
-          <span style={{ color: '#38bdf8', fontWeight: 700 }}>P&ID OVERVIEW</span>
+          <span style={{ color: '#38bdf8', fontWeight: 700 }}>P&amp;ID MIMIC</span>
           <span style={{ color: 'var(--scada-text-dim)' }}>|</span>
-          <span style={{ color: 'var(--scada-text-muted)' }}>Doc: SV-PRO-2526-021-P&ID-00</span>
+          <span style={{ color: isManual ? '#fbbf24' : '#6ee7b7', fontSize: '11px', fontFamily: 'var(--font-mono)' }}>
+            {isManual ? 'MANUAL: Click valve to OPEN/CLOSE' : 'AUTO: Click equipment to inspect'}
+          </span>
         </div>
 
         {/* Zoom & Pan Controls */}
@@ -96,7 +215,7 @@ export const PidMimicScreen: React.FC = () => {
             display: 'flex',
             alignItems: 'center',
             padding: '2px',
-            background: 'rgba(14, 19, 29, 0.85)',
+            background: 'rgba(14, 19, 29, 0.88)',
           }}
         >
           <button
@@ -132,6 +251,95 @@ export const PidMimicScreen: React.FC = () => {
         </div>
       </div>
 
+      {/* Top-Right Sterile Mode & Live Flow Monitor */}
+      <div
+        style={{
+          position: 'absolute',
+          top: 12,
+          right: 16,
+          zIndex: 20,
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: 'flex-end',
+          gap: '8px',
+        }}
+      >
+        <div
+          className="scada-card"
+          style={{
+            padding: '6px 10px',
+            display: 'flex',
+            alignItems: 'center',
+            gap: '8px',
+            background: 'rgba(14, 19, 29, 0.9)',
+            backdropFilter: 'blur(8px)',
+          }}
+        >
+          <button
+            onClick={() => {
+              scadaAudio.playClick();
+              setMode(isManual ? 'auto' : 'manual');
+            }}
+            className={`scada-btn ${isManual ? 'scada-btn-amber' : 'scada-btn-primary'}`}
+            style={{ padding: '4px 10px', fontSize: '11px' }}
+          >
+            <Zap size={12} /> {plant.mode.toUpperCase()} MODE
+          </button>
+
+          <button
+            onClick={() => {
+              scadaAudio.playClick();
+              setSterileMode(!plant.sterileMode);
+            }}
+            className={`scada-btn ${plant.sterileMode ? 'scada-btn-success' : ''}`}
+            style={{ padding: '4px 10px', fontSize: '11px' }}
+          >
+            <Flame size={12} /> STERILE MODE: {plant.sterileMode ? 'ON' : 'OFF'}
+          </button>
+
+          <button
+            onClick={() => {
+              scadaAudio.playClick();
+              activateSterileReady();
+            }}
+            className="scada-btn scada-btn-success"
+            style={{ padding: '4px 10px', fontSize: '11px' }}
+            title="Validate SIP Sterility across MV01, MV02, F01, F02, HV01, HV02 with sterile N2 blanket"
+          >
+            <ShieldCheck size={12} /> STERILIZE ALL
+          </button>
+        </div>
+
+        {/* Live Flow Telemetry Pill */}
+        <div
+          className="scada-card"
+          style={{
+            padding: '6px 12px',
+            background: 'rgba(10, 15, 24, 0.9)',
+            backdropFilter: 'blur(8px)',
+            fontSize: '10px',
+            fontFamily: 'var(--font-mono)',
+            display: 'flex',
+            alignItems: 'center',
+            gap: '12px',
+            color: '#94a3b8',
+          }}
+        >
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', color: activeFlowCount > 0 ? '#10b981' : '#64748b' }}>
+            <Activity size={12} /> FLOWS ({activeFlowCount})
+          </span>
+          <span style={{ color: isWfiMv01 || isWfiMv02 ? '#06b6d4' : '#64748b' }}>
+            WFI: {(flows.wfiToMv01 + flows.wfiToMv02).toFixed(0)} L/s
+          </span>
+          <span style={{ color: isFilter2Flow ? '#10b981' : '#64748b' }}>
+            FILTERS: {flows.throughFilter2.toFixed(1)} L/s
+          </span>
+          <span style={{ color: isToFilling ? '#34d399' : '#64748b' }}>
+            FILLING: {flows.toFillingLine.toFixed(1)} L/s
+          </span>
+        </div>
+      </div>
+
       {/* Utility Color Legend */}
       <div
         className="scada-card"
@@ -140,31 +348,40 @@ export const PidMimicScreen: React.FC = () => {
           bottom: 12,
           left: 16,
           zIndex: 20,
-          padding: '8px 14px',
+          padding: '7px 12px',
           display: 'flex',
           alignItems: 'center',
-          gap: '16px',
-          fontSize: '11px',
+          gap: '14px',
+          fontSize: '10px',
           fontFamily: 'var(--font-mono)',
           background: 'rgba(14, 19, 29, 0.9)',
           backdropFilter: 'blur(8px)',
+          flexWrap: 'wrap',
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
           <div style={{ width: '12px', height: '3px', background: 'var(--flow-wfi)' }} />
-          <span>WFI (Water For Injection)</span>
+          <span>WFI Supply</span>
         </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
           <div style={{ width: '12px', height: '3px', background: 'var(--flow-steam)' }} />
           <span>Pure Steam (SIP)</span>
         </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
           <div style={{ width: '12px', height: '3px', background: 'var(--flow-product)' }} />
-          <span>Product / Transfer</span>
+          <span>Sterile Product</span>
         </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
           <div style={{ width: '12px', height: '3px', background: 'var(--flow-nitrogen)' }} />
-          <span>Sterile N2 / Air</span>
+          <span>Sterile N2 Blanket</span>
+        </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
+          <div style={{ width: '12px', height: '3px', background: 'var(--flow-cip)' }} />
+          <span>CIP Loop</span>
+        </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
+          <div style={{ width: '12px', height: '3px', background: '#94a3b8' }} />
+          <span>Drain / Condensate</span>
         </div>
       </div>
 
@@ -191,168 +408,304 @@ export const PidMimicScreen: React.FC = () => {
           }}
         >
           <defs>
-            {/* Linear Gradients for Vessel Liquids */}
             <linearGradient id="liquidGradMv01" x1="0%" y1="100%" x2="0%" y2="0%">
-              <stop offset="0%" stopColor="#0284c7" stopOpacity="0.85" />
-              <stop offset="100%" stopColor="#38bdf8" stopOpacity="0.4" />
+              <stop offset="0%" stopColor="#0284c7" stopOpacity="0.88" />
+              <stop offset="100%" stopColor="#38bdf8" stopOpacity="0.45" />
             </linearGradient>
 
             <linearGradient id="liquidGradMv02" x1="0%" y1="100%" x2="0%" y2="0%">
-              <stop offset="0%" stopColor="#0d9488" stopOpacity="0.85" />
-              <stop offset="100%" stopColor="#2dd4bf" stopOpacity="0.4" />
+              <stop offset="0%" stopColor="#0d9488" stopOpacity="0.88" />
+              <stop offset="100%" stopColor="#2dd4bf" stopOpacity="0.45" />
             </linearGradient>
 
             <linearGradient id="liquidGradHv" x1="0%" y1="100%" x2="0%" y2="0%">
-              <stop offset="0%" stopColor="#059669" stopOpacity="0.85" />
-              <stop offset="100%" stopColor="#34d399" stopOpacity="0.4" />
+              <stop offset="0%" stopColor="#059669" stopOpacity="0.88" />
+              <stop offset="100%" stopColor="#34d399" stopOpacity="0.45" />
             </linearGradient>
 
-            {/* Vessel Stainless Steel Shell Gradient */}
             <linearGradient id="vesselShellGrad" x1="0%" y1="0%" x2="100%" y2="0%">
               <stop offset="0%" stopColor="#1e293b" />
               <stop offset="40%" stopColor="#334155" />
               <stop offset="60%" stopColor="#475569" />
               <stop offset="100%" stopColor="#1e293b" />
             </linearGradient>
-
-            <filter id="glow">
-              <feGaussianBlur stdDeviation="3" result="coloredBlur"/>
-              <feMerge>
-                <feMergeNode in="coloredBlur"/>
-                <feMergeNode in="SourceGraphic"/>
-              </feMerge>
-            </filter>
           </defs>
 
           {/* ==================================================================== */}
-          {/* PIPING NETWORK (SVG PATHS) */}
+          {/* PIPING NETWORK (STRICTLY SEGMENTED BY VALVE + PUMP STATE) */}
           {/* ==================================================================== */}
 
-          {/* 1. WFI Supply Line to MV01 & MV02 */}
+          {/* 1. STERILE N2 / AIR HEADER */}
+          <path d="M 55,75 L 220,75" fill="none" stroke="#0c4a6e" strokeWidth="3" />
           <path
-            d="M 60,110 L 320,110 L 320,170"
+            d="M 240,75 L 350,75 L 350,180"
             fill="none"
-            stroke={isWfiFlowing ? 'var(--flow-wfi)' : '#1e293b'}
-            strokeWidth="3.5"
-            className={isWfiFlowing ? 'pipe-active-wfi' : ''}
+            stroke={isN2Mv01 ? 'var(--flow-nitrogen)' : '#1e293b'}
+            strokeWidth="3"
+            className={isN2Mv01 ? 'pipe-active-nitrogen' : ''}
           />
-          <text x="65" y="102" fill="var(--flow-wfi)" fontSize="10" fontFamily="var(--font-mono)">
+          {/* N2 Blanket Branch to HV01 & HV02 */}
+          <path
+            d="M 350,75 L 980,75 L 980,140"
+            fill="none"
+            stroke={isN2Hv ? 'var(--flow-nitrogen)' : '#1e293b'}
+            strokeWidth="2.5"
+            className={isN2Hv ? 'pipe-active-nitrogen' : ''}
+          />
+          <path
+            d="M 980,75 L 1065,75 L 1065,400 L 1030,400"
+            fill="none"
+            stroke={valves.PV135?.actualState === 'open' || (plant.sterileMode && hv02.isSterilized) ? 'var(--flow-nitrogen)' : '#1e293b'}
+            strokeWidth="2.5"
+            className={valves.PV135?.actualState === 'open' || (plant.sterileMode && hv02.isSterilized) ? 'pipe-active-nitrogen' : ''}
+          />
+          <text x="60" y="67" fill="var(--flow-nitrogen)" fontSize="9.5" fontFamily="var(--font-mono)">
+            STERILE N2 / AIR HEADER
+          </text>
+
+          {/* 2. WFI SUPPLY HEADER */}
+          <path d="M 55,108 L 220,108" fill="none" stroke="#164e63" strokeWidth="3.5" />
+          {/* WFI -> PV10 -> MV01 */}
+          <path
+            d="M 240,108 L 320,108 L 320,175"
+            fill="none"
+            stroke={isWfiMv01 ? 'var(--flow-wfi)' : '#1e293b'}
+            strokeWidth="3.5"
+            className={isWfiMv01 ? 'pipe-active-wfi' : ''}
+          />
+          {/* WFI -> PV24 -> MV02 */}
+          <path d="M 170,108 L 170,190" fill="none" stroke="#164e63" strokeWidth="3" />
+          <path
+            d="M 170,210 L 170,260"
+            fill="none"
+            stroke={isWfiMv02 ? 'var(--flow-wfi)' : '#1e293b'}
+            strokeWidth="3"
+            className={isWfiMv02 ? 'pipe-active-wfi' : ''}
+          />
+          <text x="60" y="100" fill="var(--flow-wfi)" fontSize="9.5" fontFamily="var(--font-mono)">
             WFI SUPPLY HEADER
           </text>
 
-          {/* 2. Pure Steam Line to MV01 Top Spray & Jacket */}
+          {/* 3. PURE STEAM HEADER (MV01 Direct, MV01 Jacket, Filter Skid) */}
+          <path d="M 55,142 L 220,142" fill="none" stroke="#7c2d12" strokeWidth="3.5" />
+          {/* Pure Steam -> PV14 -> MV01 Direct SIP */}
           <path
-            d="M 60,140 L 290,140 L 290,210"
+            d="M 240,142 L 290,142 L 290,205"
             fill="none"
-            stroke={isSteamFlowing ? 'var(--flow-steam)' : '#1e293b'}
+            stroke={isSteamMv01 ? 'var(--flow-steam)' : '#1e293b'}
             strokeWidth="3.5"
-            className={isSteamFlowing ? 'pipe-active-steam' : ''}
+            className={isSteamMv01 ? 'pipe-active-steam' : ''}
           />
-          <text x="65" y="134" fill="var(--flow-steam)" fontSize="10" fontFamily="var(--font-mono)">
+          {/* Pure Steam -> PV19 -> MV01 Jacket */}
+          <path d="M 198,142 L 198,235 L 218,235" fill="none" stroke="#7c2d12" strokeWidth="3" />
+          <path
+            d="M 238,235 L 252,235"
+            fill="none"
+            stroke={isJacketSteam ? 'var(--flow-steam)' : '#1e293b'}
+            strokeWidth="3"
+            className={isJacketSteam ? 'pipe-active-steam' : ''}
+          />
+          {/* Chilled Water Cooling Jacket Indicator Pipe (PV20) */}
+          <path
+            d="M 218,275 L 252,275"
+            fill="none"
+            stroke={isCoolingMv01 ? '#38bdf8' : '#1e293b'}
+            strokeWidth="3"
+            className={isCoolingMv01 ? 'pipe-active-wfi' : ''}
+          />
+          {/* Pure Steam -> PV35 -> Filter Skid SIP */}
+          <path d="M 290,142 L 570,142" fill="none" stroke="#431407" strokeWidth="2.5" />
+          <path
+            d="M 590,142 L 688,142 L 688,295 L 638,295"
+            fill="none"
+            stroke={isSteamFilters ? 'var(--flow-steam)' : '#1e293b'}
+            strokeWidth="3"
+            className={isSteamFilters ? 'pipe-active-steam' : ''}
+          />
+          <path
+            d="M 688,295 L 742,295"
+            fill="none"
+            stroke={isSteamFilters ? 'var(--flow-steam)' : '#1e293b'}
+            strokeWidth="3"
+            className={isSteamFilters ? 'pipe-active-steam' : ''}
+          />
+          <text x="60" y="134" fill="var(--flow-steam)" fontSize="9.5" fontFamily="var(--font-mono)">
             PURE STEAM HEADER (SIP)
           </text>
 
-          {/* 3. Sterile Nitrogen Header */}
+          {/* 4. MAKEUP VESSEL MV02 -> MV01 TRANSFER & DRAIN */}
           <path
-            d="M 60,80 L 350,80 L 350,170"
+            d="M 170,390 L 170,470 L 255,470"
             fill="none"
-            stroke={isNitrogenFlowing ? 'var(--flow-nitrogen)' : '#1e293b'}
-            strokeWidth="3"
-            className={isNitrogenFlowing ? 'pipe-active-nitrogen' : ''}
+            stroke={isMv02ToMv01 ? 'var(--flow-product)' : '#1e293b'}
+            strokeWidth="3.5"
+            className={isMv02ToMv01 ? 'pipe-active-product' : ''}
           />
-          <text x="65" y="74" fill="var(--flow-nitrogen)" fontSize="10" fontFamily="var(--font-mono)">
-            STERILE N2 / AIR BLANKET
+          <path
+            d="M 148,390 L 148,540 L 85,540"
+            fill="none"
+            stroke={isMv02Drain ? 'var(--flow-drain)' : '#1e293b'}
+            strokeWidth="3"
+            className={isMv02Drain ? 'pipe-active-drain' : ''}
+          />
+          <text x="65" y="556" fill="#64748b" fontSize="9" fontFamily="var(--font-mono)">
+            MV02 DRAIN
           </text>
 
-          {/* 4. Makeup Vessel (MV02) to MV01 Transfer Line */}
+          {/* 5. MV01 BOTTOM DRAIN LINE (PV05) */}
           <path
-            d="M 170,410 L 170,470 L 290,470 L 290,390"
+            d="M 300,505 L 300,605 L 200,605"
             fill="none"
-            stroke={valves.PV25?.actualState === 'open' ? 'var(--flow-product)' : '#1e293b'}
+            stroke={isMv01Drain ? 'var(--flow-drain)' : '#1e293b'}
             strokeWidth="3"
-            className={valves.PV25?.actualState === 'open' ? 'pipe-active-product' : ''}
+            className={isMv01Drain ? 'pipe-active-drain' : ''}
           />
-
-          {/* 5. MV01 Bottom Drain Line */}
-          <path
-            d="M 320,530 L 320,590 L 230,590"
-            fill="none"
-            stroke={isDrainFlowing ? 'var(--flow-drain)' : '#1e293b'}
-            strokeWidth="3"
-            className={isDrainFlowing ? 'pipe-active-drain' : ''}
-          />
-          <text x="145" y="594" fill="#64748b" fontSize="10" fontFamily="var(--font-mono)">
-            DRAIN / TRAP
+          <text x="145" y="610" fill="#64748b" fontSize="9.5" fontFamily="var(--font-mono)">
+            MV01 DRAIN
           </text>
 
-          {/* 6. MV01 to CFP01 Pump to Cartridge Filters Skid */}
+          {/* 6. MV01 -> PV03 -> CFP01 PUMP */}
           <path
-            d="M 320,530 L 320,550 L 460,550 L 460,520"
+            d="M 335,505 L 335,550 L 452,550 L 452,510"
             fill="none"
-            stroke={isTransferFlowing ? 'var(--flow-product)' : '#1e293b'}
+            stroke={isMv01ToPump ? 'var(--flow-product)' : isDeadheadAtFilter1 ? '#f59e0b' : '#1e293b'}
             strokeWidth="3.5"
-            className={isTransferFlowing ? 'pipe-active-product' : ''}
-          />
-          <path
-            d="M 485,505 L 560,505 L 560,340 L 610,340"
-            fill="none"
-            stroke={isTransferFlowing ? 'var(--flow-product)' : '#1e293b'}
-            strokeWidth="3.5"
-            className={isTransferFlowing ? 'pipe-active-product' : ''}
+            className={isMv01ToPump ? 'pipe-active-product' : ''}
           />
 
-          {/* 7. Filter 1 to Filter 2 Skid */}
+          {/* CIP RECIRCULATION LOOP: CFP01 -> PV18 -> MV01 */}
           <path
-            d="M 645,340 L 710,340"
+            d="M 470,492 L 470,195 L 385,195 L 385,220"
             fill="none"
-            stroke={isTransferFlowing ? 'var(--flow-product)' : '#1e293b'}
-            strokeWidth="3.5"
-            className={isTransferFlowing ? 'pipe-active-product' : ''}
+            stroke={isCipFlow ? 'var(--flow-cip)' : '#1e293b'}
+            strokeWidth="3"
+            className={isCipFlow ? 'pipe-active-cip' : ''}
           />
 
-          {/* 8. Filter Skid to Holding Vessels HV01 and HV02 */}
+          {/* CFP01 -> PV30 -> FILTER-1 */}
           <path
-            d="M 745,340 L 840,340 L 840,210 L 920,210"
+            d="M 488,510 L 545,510 L 545,340 L 570,340"
             fill="none"
-            stroke={isTransferFlowing ? 'var(--flow-product)' : '#1e293b'}
+            stroke={isFilter1Flow ? 'var(--flow-product)' : isDeadheadAtFilter1 ? '#f59e0b' : '#1e293b'}
             strokeWidth="3.5"
-            className={isTransferFlowing ? 'pipe-active-product' : ''}
+            className={isFilter1Flow ? 'pipe-active-product' : ''}
           />
           <path
-            d="M 840,340 L 840,480 L 920,480"
+            d="M 590,340 L 620,340"
             fill="none"
-            stroke={isTransferFlowing ? 'var(--flow-product)' : '#1e293b'}
+            stroke={isFilter1Flow ? 'var(--flow-product)' : '#1e293b'}
             strokeWidth="3.5"
-            className={isTransferFlowing ? 'pipe-active-product' : ''}
+            className={isFilter1Flow ? 'pipe-active-product' : ''}
+          />
+          {isDeadheadAtFilter1 && (
+            <text x="530" y="425" textAnchor="middle" fill="#f59e0b" fontSize="9.5" fontWeight="700" fontFamily="var(--font-mono)">
+              BLOCKED @ PV30
+            </text>
+          )}
+
+          {/* 7. FILTER-1 -> PV31 -> FILTER-2 */}
+          <path
+            d="M 656,340 L 724,340"
+            fill="none"
+            stroke={isFilter2Flow ? 'var(--flow-product)' : '#1e293b'}
+            strokeWidth="3.5"
+            className={isFilter2Flow ? 'pipe-active-product' : ''}
           />
 
-          {/* 9. HV01 to CFP02 to Filling Line */}
+          {/* Filter Drains PV38 & PV39 */}
           <path
-            d="M 1030,300 L 1090,300 L 1090,340 L 1120,340"
+            d="M 638,385 L 638,460"
             fill="none"
-            stroke={isHvTransferFlowing ? 'var(--flow-product)' : '#1e293b'}
-            strokeWidth="3.5"
-            className={isHvTransferFlowing ? 'pipe-active-product' : ''}
+            stroke={isF1Drain ? 'var(--flow-drain)' : '#1e293b'}
+            strokeWidth="2.5"
+            className={isF1Drain ? 'pipe-active-drain' : ''}
           />
           <path
-            d="M 1145,340 L 1220,340"
+            d="M 742,385 L 742,460"
             fill="none"
-            stroke={isHvTransferFlowing ? 'var(--flow-product)' : '#1e293b'}
-            strokeWidth="3.5"
-            className={isHvTransferFlowing ? 'pipe-active-product' : ''}
+            stroke={isF2Drain ? 'var(--flow-drain)' : '#1e293b'}
+            strokeWidth="2.5"
+            className={isF2Drain ? 'pipe-active-drain' : ''}
           />
-          <text x="1150" y="325" fill="#10b981" fontSize="10" fontFamily="var(--font-mono)">
+
+          {/* 8. FILTER-2 -> MANIFOLD -> PV40 (HV01) & PV41 (HV02) */}
+          <path
+            d="M 760,340 L 830,340"
+            fill="none"
+            stroke={isToHv01 || isToHv02 ? 'var(--flow-product)' : '#1e293b'}
+            strokeWidth="3.5"
+            className={isToHv01 || isToHv02 ? 'pipe-active-product' : ''}
+          />
+          <path
+            d="M 830,340 L 830,210 L 930,210"
+            fill="none"
+            stroke={isToHv01 ? 'var(--flow-product)' : '#1e293b'}
+            strokeWidth="3.5"
+            className={isToHv01 ? 'pipe-active-product' : ''}
+          />
+          <path
+            d="M 830,340 L 830,480 L 930,480"
+            fill="none"
+            stroke={isToHv02 ? 'var(--flow-product)' : '#1e293b'}
+            strokeWidth="3.5"
+            className={isToHv02 ? 'pipe-active-product' : ''}
+          />
+
+          {/* 9. HV01 & HV02 -> PV50/PV51 -> CFP02 -> PV52 -> FILLING LINE + DRAINS */}
+          <path
+            d="M 1030,290 L 1090,290 L 1090,340 L 1114,340"
+            fill="none"
+            stroke={isHv01ToPump ? 'var(--flow-product)' : '#1e293b'}
+            strokeWidth="3.5"
+            className={isHv01ToPump ? 'pipe-active-product' : ''}
+          />
+          <path
+            d="M 1030,490 L 1090,490 L 1090,340 L 1114,340"
+            fill="none"
+            stroke={isHv02ToPump ? 'var(--flow-product)' : '#1e293b'}
+            strokeWidth="3.5"
+            className={isHv02ToPump ? 'pipe-active-product' : ''}
+          />
+          <path
+            d="M 1146,340 L 1245,340"
+            fill="none"
+            stroke={isToFilling ? 'var(--flow-product)' : '#1e293b'}
+            strokeWidth="3.5"
+            className={isToFilling ? 'pipe-active-product' : ''}
+          />
+          <text x="1205" y="322" textAnchor="middle" fill="#10b981" fontSize="9.5" fontWeight="700" fontFamily="var(--font-mono)">
             TO FILLING LINE
           </text>
+          <text x="1205" y="366" textAnchor="middle" fill="#6ee7b7" fontSize="9" fontFamily="var(--font-mono)">
+            {flows.fillingTotalL.toFixed(0)} L total
+          </text>
+
+          {/* HV01 & HV02 Drains */}
+          <path
+            d="M 980,320 L 980,372"
+            fill="none"
+            stroke={isHv01Drain ? 'var(--flow-drain)' : '#1e293b'}
+            strokeWidth="2.5"
+            className={isHv01Drain ? 'pipe-active-drain' : ''}
+          />
+          <path
+            d="M 980,580 L 980,640"
+            fill="none"
+            stroke={isHv02Drain ? 'var(--flow-drain)' : '#1e293b'}
+            strokeWidth="2.5"
+            className={isHv02Drain ? 'pipe-active-drain' : ''}
+          />
 
           {/* ==================================================================== */}
           {/* EQUIPMENT: MV02 - MAKEUP VESSEL (500 L) */}
           {/* ==================================================================== */}
           <g
             style={{ cursor: 'pointer' }}
-            onClick={() => setSelected({ type: 'vessel', id: 'MV02' })}
+            onClick={() => {
+              scadaAudio.playClick();
+              setSelected({ type: 'vessel', id: 'MV02' });
+            }}
           >
-            {/* Vessel Body */}
             <rect
               x="130"
               y="260"
@@ -360,10 +713,9 @@ export const PidMimicScreen: React.FC = () => {
               height="130"
               rx="18"
               fill="url(#vesselShellGrad)"
-              stroke="#475569"
+              stroke={mv02.isSterilized ? '#10b981' : '#475569'}
               strokeWidth="2"
             />
-            {/* Liquid Fill Level */}
             {mv02.levelPercent > 0 && (
               <rect
                 x="134"
@@ -374,28 +726,58 @@ export const PidMimicScreen: React.FC = () => {
                 fill="url(#liquidGradMv02)"
               />
             )}
-            {/* Mixer MM02 */}
-            <circle cx="170" cy="245" r="9" fill="#0f172a" stroke="#60a5fa" strokeWidth="2" />
-            <line
-              x1="170"
-              y1="254"
-              x2="170"
-              y2="360"
-              stroke="#60a5fa"
-              strokeWidth="2"
-              className={mixers.MM02.state === 'running' ? 'animate-spin-industrial' : ''}
-            />
-            <path d="M 155,360 L 185,360" stroke="#60a5fa" strokeWidth="3" />
 
-            <text x="170" y="310" textAnchor="middle" fill="#fff" fontSize="11" fontWeight="700" fontFamily="var(--font-hmi)">
+            {/* Agitator Shaft & In-Place Spinning Impeller MM02 */}
+            <line x1="170" y1="254" x2="170" y2="360" stroke="#93c5fd" strokeWidth="2" />
+            <g transform="translate(170, 360)">
+              <g className={mixers.MM02.state === 'running' ? 'animate-spin-fast' : ''}>
+                <ellipse cx="0" cy="0" rx="18" ry="4" fill="#38bdf8" opacity="0.85" />
+                <line x1="-16" y1="0" x2="16" y2="0" stroke="#e0f2fe" strokeWidth="2.5" />
+              </g>
+            </g>
+
+            {/* Clickable MM02 Motor */}
+            <g
+              style={{ cursor: 'pointer' }}
+              onClick={(e) => {
+                e.stopPropagation();
+                scadaAudio.playClick();
+                setSelected({ type: 'mixer', id: 'MM02' });
+              }}
+            >
+              <circle
+                cx="170"
+                cy="245"
+                r="11"
+                fill="#0f172a"
+                stroke={mixers.MM02.state === 'running' ? '#10b981' : '#3b82f6'}
+                strokeWidth="2"
+              />
+              <text x="170" y="248" textAnchor="middle" fill="#fff" fontSize="8" fontWeight="700" fontFamily="var(--font-mono)">
+                M2
+              </text>
+              <text x="190" y="248" fill={mixers.MM02.state === 'running' ? '#10b981' : '#94a3b8'} fontSize="8.5" fontFamily="var(--font-mono)">
+                {mixers.MM02.state === 'running' ? `${Math.round(mixers.MM02.speedActual)} RPM` : 'OFF'}
+              </text>
+            </g>
+
+            <text x="170" y="295" textAnchor="middle" fill="#fff" fontSize="11" fontWeight="700" fontFamily="var(--font-hmi)">
               MV02
             </text>
-            <text x="170" y="325" textAnchor="middle" fill="#94a3b8" fontSize="10" fontFamily="var(--font-mono)">
+            <text x="170" y="310" textAnchor="middle" fill="#94a3b8" fontSize="9.5" fontFamily="var(--font-mono)">
               500 L
             </text>
-            <text x="170" y="340" textAnchor="middle" fill="#38bdf8" fontSize="10" fontFamily="var(--font-mono)">
+            <text x="170" y="326" textAnchor="middle" fill="#38bdf8" fontSize="10.5" fontWeight="700" fontFamily="var(--font-mono)">
               {mv02.level.toFixed(0)} L
             </text>
+            {mv02.isSterilized && (
+              <rect x="142" y="368" width="56" height="14" rx="3" fill="#064e3b" stroke="#059669" strokeWidth="0.8" />
+            )}
+            {mv02.isSterilized && (
+              <text x="170" y="378" textAnchor="middle" fill="#6ee7b7" fontSize="7.5" fontWeight="700" fontFamily="var(--font-hmi)">
+                STERILE
+              </text>
+            )}
           </g>
 
           {/* ==================================================================== */}
@@ -403,9 +785,12 @@ export const PidMimicScreen: React.FC = () => {
           {/* ==================================================================== */}
           <g
             style={{ cursor: 'pointer' }}
-            onClick={() => setSelected({ type: 'vessel', id: 'MV01' })}
+            onClick={() => {
+              scadaAudio.playClick();
+              setSelected({ type: 'vessel', id: 'MV01' });
+            }}
           >
-            {/* Vessel Outer Jacket */}
+            {/* Outer Heating / Cooling Jacket */}
             <rect
               x="250"
               y="200"
@@ -413,9 +798,9 @@ export const PidMimicScreen: React.FC = () => {
               height="310"
               rx="30"
               fill="none"
-              stroke={isSteamFlowing ? '#fb923c' : '#334155'}
+              stroke={isJacketSteam ? '#fb923c' : isCoolingMv01 ? '#38bdf8' : '#334155'}
               strokeWidth="4"
-              strokeDasharray={isSteamFlowing ? '6 4' : 'none'}
+              strokeDasharray={isJacketSteam || isCoolingMv01 ? '6 4' : 'none'}
             />
 
             {/* Vessel Shell */}
@@ -426,7 +811,7 @@ export const PidMimicScreen: React.FC = () => {
               height="300"
               rx="26"
               fill="url(#vesselShellGrad)"
-              stroke="#64748b"
+              stroke={mv01.isSterilized ? '#10b981' : '#64748b'}
               strokeWidth="2.5"
             />
 
@@ -442,54 +827,69 @@ export const PidMimicScreen: React.FC = () => {
               />
             )}
 
-            {/* Top Agitator Motor MM01 */}
-            <rect x="305" y="170" width="30" height="25" rx="3" fill="#1e293b" stroke="#3b82f6" strokeWidth="2" />
-            <line
-              x1="320"
-              y1="195"
-              x2="320"
-              y2="460"
-              stroke="#e2e8f0"
-              strokeWidth="3"
-            />
-            {/* Agitator Impeller Blades */}
-            <g
-              transform="translate(320, 440)"
-              className={mixers.MM01.state === 'running' ? 'animate-spin-fast' : ''}
-              style={{ transformOrigin: '0 0' }}
-            >
-              <ellipse cx="0" cy="0" rx="32" ry="7" fill="#38bdf8" opacity="0.8" />
-              <line x1="-30" y1="0" x2="30" y2="0" stroke="#fff" strokeWidth="3" />
+            {/* Agitator Shaft & Centered Spinning Impeller MM01 */}
+            <line x1="320" y1="195" x2="320" y2="455" stroke="#e2e8f0" strokeWidth="3" />
+            <g transform="translate(320, 442)">
+              <g className={mixers.MM01.state === 'running' ? 'animate-spin-fast' : ''}>
+                <ellipse cx="0" cy="0" rx="34" ry="7" fill="#38bdf8" opacity="0.85" />
+                <line x1="-32" y1="0" x2="32" y2="0" stroke="#fff" strokeWidth="3" />
+              </g>
             </g>
 
-            {/* Vessel Text Badges */}
-            <text x="320" y="240" textAnchor="middle" fill="#fff" fontSize="15" fontWeight="700" fontFamily="var(--font-hmi)">
+            {/* Clickable Top Agitator Motor MM01 */}
+            <g
+              style={{ cursor: 'pointer' }}
+              onClick={(e) => {
+                e.stopPropagation();
+                scadaAudio.playClick();
+                setSelected({ type: 'mixer', id: 'MM01' });
+              }}
+            >
+              <rect
+                x="303"
+                y="165"
+                width="34"
+                height="28"
+                rx="4"
+                fill="#0f172a"
+                stroke={mixers.MM01.state === 'running' ? '#10b981' : mixers.MM01.tripFault ? '#ef4444' : '#3b82f6'}
+                strokeWidth="2"
+              />
+              <text x="320" y="182" textAnchor="middle" fill="#fff" fontSize="9.5" fontWeight="700" fontFamily="var(--font-mono)">
+                MM01
+              </text>
+              <text x="344" y="182" fill={mixers.MM01.state === 'running' ? '#10b981' : '#94a3b8'} fontSize="9" fontWeight="700" fontFamily="var(--font-mono)">
+                {mixers.MM01.state === 'running' ? `${Math.round(mixers.MM01.speedActual)} RPM` : 'OFF'}
+              </text>
+            </g>
+
+            <text x="320" y="232" textAnchor="middle" fill="#fff" fontSize="14.5" fontWeight="700" fontFamily="var(--font-hmi)">
               MV01 (3000 L)
             </text>
-            <text x="320" y="258" textAnchor="middle" fill="#94a3b8" fontSize="11" fontFamily="var(--font-sans)">
+            <text x="320" y="249" textAnchor="middle" fill="#94a3b8" fontSize="10.5" fontFamily="var(--font-sans)">
               Manufacturing Vessel
             </text>
 
-            {/* Live Readouts inside/beside Vessel */}
-            <g transform="translate(270, 275)">
-              <rect width="100" height="60" rx="5" fill="#07090e" stroke="#1f2c42" strokeWidth="1" />
-              <text x="8" y="18" fill="var(--scada-text-dim)" fontSize="9" fontFamily="var(--font-mono)">LEVEL / WEIGHT</text>
-              <text x="8" y="34" fill="#38bdf8" fontSize="13" fontWeight="700" fontFamily="var(--font-mono)">
+            {/* Telemetry Boxes */}
+            <g transform="translate(270, 265)">
+              <rect width="100" height="58" rx="5" fill="#07090e" stroke="#1f2c42" strokeWidth="1" />
+              <text x="8" y="16" fill="var(--scada-text-dim)" fontSize="8.5" fontFamily="var(--font-mono)">LEVEL / WEIGHT</text>
+              <text x="8" y="33" fill="#38bdf8" fontSize="12.5" fontWeight="700" fontFamily="var(--font-mono)">
                 {mv01.level.toFixed(0)} L ({mv01.levelPercent.toFixed(0)}%)
               </text>
-              <text x="8" y="50" fill="#a855f7" fontSize="11" fontFamily="var(--font-mono)">
+              <text x="8" y="49" fill="#a855f7" fontSize="10.5" fontFamily="var(--font-mono)">
                 LC03: {mv01.weight.toFixed(0)} Kg
               </text>
             </g>
 
-            <g transform="translate(270, 350)">
-              <rect width="100" height="42" rx="5" fill="#07090e" stroke="#1f2c42" strokeWidth="1" />
-              <text x="8" y="16" fill="var(--scada-text-dim)" fontSize="9" fontFamily="var(--font-mono)">TEMPERATURE</text>
+            <g transform="translate(270, 333)">
+              <rect width="100" height="40" rx="5" fill="#07090e" stroke="#1f2c42" strokeWidth="1" />
+              <text x="8" y="14" fill="var(--scada-text-dim)" fontSize="8.5" fontFamily="var(--font-mono)">TEMPERATURE</text>
               <text
                 x="8"
-                y="33"
+                y="31"
                 fill={mv01.temperature >= 100 ? '#fb923c' : '#10b981'}
-                fontSize="14"
+                fontSize="13.5"
                 fontWeight="700"
                 fontFamily="var(--font-mono)"
               >
@@ -497,14 +897,14 @@ export const PidMimicScreen: React.FC = () => {
               </text>
             </g>
 
-            <g transform="translate(270, 405)">
-              <rect width="100" height="42" rx="5" fill="#07090e" stroke="#1f2c42" strokeWidth="1" />
-              <text x="8" y="16" fill="var(--scada-text-dim)" fontSize="9" fontFamily="var(--font-mono)">PRESSURE</text>
+            <g transform="translate(270, 383)">
+              <rect width="100" height="40" rx="5" fill="#07090e" stroke="#1f2c42" strokeWidth="1" />
+              <text x="8" y="14" fill="var(--scada-text-dim)" fontSize="8.5" fontFamily="var(--font-mono)">PRESSURE</text>
               <text
                 x="8"
-                y="33"
+                y="31"
                 fill={mv01.pressure >= 2.5 ? '#f43f5e' : '#38bdf8'}
-                fontSize="14"
+                fontSize="13.5"
                 fontWeight="700"
                 fontFamily="var(--font-mono)"
               >
@@ -512,9 +912,8 @@ export const PidMimicScreen: React.FC = () => {
               </text>
             </g>
 
-            {/* Sterility Stamp */}
             {mv01.isSterilized && (
-              <g transform="translate(275, 460)">
+              <g transform="translate(275, 466)">
                 <rect width="90" height="20" rx="3" fill="#064e3b" stroke="#059669" strokeWidth="1" />
                 <text x="45" y="14" textAnchor="middle" fill="#6ee7b7" fontSize="9" fontWeight="700" fontFamily="var(--font-hmi)">
                   ✓ STERILE
@@ -528,7 +927,10 @@ export const PidMimicScreen: React.FC = () => {
           {/* ==================================================================== */}
           <g
             style={{ cursor: 'pointer' }}
-            onClick={() => setSelected({ type: 'pump', id: 'CFP01' })}
+            onClick={() => {
+              scadaAudio.playClick();
+              setSelected({ type: 'pump', id: 'CFP01' });
+            }}
           >
             <circle
               cx="470"
@@ -538,14 +940,11 @@ export const PidMimicScreen: React.FC = () => {
               stroke={pumps.CFP01.speedActual > 100 ? '#10b981' : '#64748b'}
               strokeWidth="2.5"
             />
-            {/* Impeller */}
-            <g
-              transform="translate(470, 510)"
-              className={pumps.CFP01.speedActual > 100 ? 'animate-spin-fast' : ''}
-              style={{ transformOrigin: '0 0' }}
-            >
-              <line x1="-12" y1="0" x2="12" y2="0" stroke="#fff" strokeWidth="2" />
-              <line x1="0" y1="-12" x2="0" y2="12" stroke="#fff" strokeWidth="2" />
+            <g transform="translate(470, 510)">
+              <g className={pumps.CFP01.speedActual > 100 ? 'animate-spin-fast' : ''}>
+                <line x1="-12" y1="0" x2="12" y2="0" stroke="#fff" strokeWidth="2.5" />
+                <line x1="0" y1="-12" x2="0" y2="12" stroke="#fff" strokeWidth="2.5" />
+              </g>
             </g>
             <text x="470" y="542" textAnchor="middle" fill="#fff" fontSize="10" fontWeight="700" fontFamily="var(--font-hmi)">
               CFP01
@@ -556,36 +955,102 @@ export const PidMimicScreen: React.FC = () => {
           </g>
 
           {/* ==================================================================== */}
-          {/* CARTRIDGE FILTRATION SKID (Filter 1 & Filter 2) */}
+          {/* CARTRIDGE FILTRATION SKID (F01 0.45um & F02 0.22um) */}
           {/* ==================================================================== */}
           <g>
-            {/* Filter 1 Housing */}
+            {/* Filter 1 Housing (F01) */}
             <g
               style={{ cursor: 'pointer' }}
-              onClick={() => setSelected({ type: 'sensor', id: 'PT03' })}
+              onClick={() => {
+                scadaAudio.playClick();
+                setSelected({ type: 'filter', id: 'F01' });
+              }}
             >
-              <rect x="620" y="300" width="30" height="80" rx="8" fill="#1e293b" stroke="#38bdf8" strokeWidth="2" />
-              <line x1="620" y1="340" x2="650" y2="340" stroke="#60a5fa" strokeWidth="2" strokeDasharray="3 2" />
-              <text x="635" y="290" textAnchor="middle" fill="#e2e8f0" fontSize="10" fontWeight="700" fontFamily="var(--font-hmi)">
-                FILTER-1
+              <rect
+                x="620"
+                y="292"
+                width="36"
+                height="94"
+                rx="8"
+                fill="#0f172a"
+                stroke={isFilter1Flow ? '#10b981' : isSteamFilters ? '#fb923c' : f01.isSterilized ? '#34d399' : '#38bdf8'}
+                strokeWidth="2.2"
+              />
+              {(isFilter1Flow || isSteamFilters) && (
+                <rect
+                  x="623"
+                  y="298"
+                  width="30"
+                  height="82"
+                  rx="6"
+                  fill={isSteamFilters ? 'rgba(251, 146, 60, 0.35)' : 'rgba(16, 185, 129, 0.35)'}
+                />
+              )}
+              <line x1="628" y1="305" x2="628" y2="375" stroke="#60a5fa" strokeWidth="1.5" strokeDasharray="3 2" />
+              <line x1="638" y1="305" x2="638" y2="375" stroke="#60a5fa" strokeWidth="1.5" strokeDasharray="3 2" />
+              <line x1="648" y1="305" x2="648" y2="375" stroke="#60a5fa" strokeWidth="1.5" strokeDasharray="3 2" />
+
+              <text x="638" y="274" textAnchor="middle" fill="#e2e8f0" fontSize="9.5" fontWeight="700" fontFamily="var(--font-hmi)">
+                F01 (0.45µm)
               </text>
-              <text x="635" y="398" textAnchor="middle" fill="#38bdf8" fontSize="9" fontFamily="var(--font-mono)">
-                PT03: {sensors.PT03?.value ?? 0}
+              {f01.isSterilized && (
+                <text x="638" y="286" textAnchor="middle" fill="#10b981" fontSize="8" fontWeight="700" fontFamily="var(--font-mono)">
+                  ✓ STERILE
+                </text>
+              )}
+              <text x="638" y="402" textAnchor="middle" fill="#38bdf8" fontSize="8.5" fontFamily="var(--font-mono)">
+                PT03: {plant.sensors.PT03?.value ?? 0} Bar
+              </text>
+              <text x="638" y="414" textAnchor="middle" fill={isFilter1Flow ? '#10b981' : '#94a3b8'} fontSize="8.5" fontFamily="var(--font-mono)">
+                ΔP:{f01.differentialPressure.toFixed(2)} | {f01.flowRateLPerSec.toFixed(1)} L/s
               </text>
             </g>
 
-            {/* Filter 2 Housing */}
+            {/* Filter 2 Housing (F02) */}
             <g
               style={{ cursor: 'pointer' }}
-              onClick={() => setSelected({ type: 'sensor', id: 'PT04' })}
+              onClick={() => {
+                scadaAudio.playClick();
+                setSelected({ type: 'filter', id: 'F02' });
+              }}
             >
-              <rect x="720" y="300" width="30" height="80" rx="8" fill="#1e293b" stroke="#38bdf8" strokeWidth="2" />
-              <line x1="720" y1="340" x2="750" y2="340" stroke="#60a5fa" strokeWidth="2" strokeDasharray="3 2" />
-              <text x="735" y="290" textAnchor="middle" fill="#e2e8f0" fontSize="10" fontWeight="700" fontFamily="var(--font-hmi)">
-                FILTER-2
+              <rect
+                x="724"
+                y="292"
+                width="36"
+                height="94"
+                rx="8"
+                fill="#0f172a"
+                stroke={isFilter2Flow ? '#10b981' : isSteamFilters ? '#fb923c' : f02.isSterilized ? '#34d399' : '#38bdf8'}
+                strokeWidth="2.2"
+              />
+              {(isFilter2Flow || isSteamFilters) && (
+                <rect
+                  x="727"
+                  y="298"
+                  width="30"
+                  height="82"
+                  rx="6"
+                  fill={isSteamFilters ? 'rgba(251, 146, 60, 0.35)' : 'rgba(16, 185, 129, 0.35)'}
+                />
+              )}
+              <line x1="732" y1="305" x2="732" y2="375" stroke="#34d399" strokeWidth="1.5" strokeDasharray="3 2" />
+              <line x1="742" y1="305" x2="742" y2="375" stroke="#34d399" strokeWidth="1.5" strokeDasharray="3 2" />
+              <line x1="752" y1="305" x2="752" y2="375" stroke="#34d399" strokeWidth="1.5" strokeDasharray="3 2" />
+
+              <text x="742" y="274" textAnchor="middle" fill="#e2e8f0" fontSize="9.5" fontWeight="700" fontFamily="var(--font-hmi)">
+                F02 (0.22µm)
               </text>
-              <text x="735" y="398" textAnchor="middle" fill="#38bdf8" fontSize="9" fontFamily="var(--font-mono)">
-                PT04: {sensors.PT04?.value ?? 0}
+              {f02.isSterilized && (
+                <text x="742" y="286" textAnchor="middle" fill="#10b981" fontSize="8" fontWeight="700" fontFamily="var(--font-mono)">
+                  ✓ STERILE
+                </text>
+              )}
+              <text x="742" y="402" textAnchor="middle" fill="#38bdf8" fontSize="8.5" fontFamily="var(--font-mono)">
+                PT04: {plant.sensors.PT04?.value ?? 0} Bar
+              </text>
+              <text x="742" y="414" textAnchor="middle" fill={isFilter2Flow ? '#10b981' : '#94a3b8'} fontSize="8.5" fontFamily="var(--font-mono)">
+                ΔP:{f02.differentialPressure.toFixed(2)} | {f02.flowRateLPerSec.toFixed(1)} L/s
               </text>
             </g>
           </g>
@@ -593,11 +1058,13 @@ export const PidMimicScreen: React.FC = () => {
           {/* ==================================================================== */}
           {/* HOLDING VESSELS: HV01 (1500 L) & HV02 (1500 L) */}
           {/* ==================================================================== */}
-
           {/* HV01 */}
           <g
             style={{ cursor: 'pointer' }}
-            onClick={() => setSelected({ type: 'vessel', id: 'HV01' })}
+            onClick={() => {
+              scadaAudio.playClick();
+              setSelected({ type: 'vessel', id: 'HV01' });
+            }}
           >
             <rect
               x="930"
@@ -606,7 +1073,7 @@ export const PidMimicScreen: React.FC = () => {
               height="180"
               rx="20"
               fill="url(#vesselShellGrad)"
-              stroke="#64748b"
+              stroke={hv01.isSterilized ? '#10b981' : '#64748b'}
               strokeWidth="2"
             />
             {hv01.levelPercent > 0 && (
@@ -619,24 +1086,35 @@ export const PidMimicScreen: React.FC = () => {
                 fill="url(#liquidGradHv)"
               />
             )}
-            <text x="980" y="175" textAnchor="middle" fill="#fff" fontSize="13" fontWeight="700" fontFamily="var(--font-hmi)">
+            <text x="980" y="172" textAnchor="middle" fill="#fff" fontSize="13" fontWeight="700" fontFamily="var(--font-hmi)">
               HV01 (1500 L)
             </text>
-            <text x="980" y="210" textAnchor="middle" fill="#38bdf8" fontSize="12" fontWeight="700" fontFamily="var(--font-mono)">
+            <text x="980" y="202" textAnchor="middle" fill="#38bdf8" fontSize="12" fontWeight="700" fontFamily="var(--font-mono)">
               {hv01.level.toFixed(0)} L ({hv01.levelPercent.toFixed(0)}%)
             </text>
-            <text x="980" y="230" textAnchor="middle" fill="#10b981" fontSize="11" fontFamily="var(--font-mono)">
+            <text x="980" y="222" textAnchor="middle" fill="#10b981" fontSize="10.5" fontFamily="var(--font-mono)">
               TS10: {hv01.temperature.toFixed(1)} °C
             </text>
-            <text x="980" y="248" textAnchor="middle" fill="#38bdf8" fontSize="11" fontFamily="var(--font-mono)">
+            <text x="980" y="240" textAnchor="middle" fill="#38bdf8" fontSize="10.5" fontFamily="var(--font-mono)">
               PT05: {hv01.pressure.toFixed(2)} Bar
             </text>
+            {hv01.isSterilized && (
+              <>
+                <rect x="945" y="275" width="70" height="16" rx="3" fill="#064e3b" stroke="#059669" strokeWidth="0.8" />
+                <text x="980" y="286" textAnchor="middle" fill="#6ee7b7" fontSize="8" fontWeight="700" fontFamily="var(--font-hmi)">
+                  ✓ STERILE
+                </text>
+              </>
+            )}
           </g>
 
           {/* CFP02 - Holding Vessel Transfer Pump */}
           <g
             style={{ cursor: 'pointer' }}
-            onClick={() => setSelected({ type: 'pump', id: 'CFP02' })}
+            onClick={() => {
+              scadaAudio.playClick();
+              setSelected({ type: 'pump', id: 'CFP02' });
+            }}
           >
             <circle
               cx="1130"
@@ -646,23 +1124,27 @@ export const PidMimicScreen: React.FC = () => {
               stroke={pumps.CFP02.speedActual > 100 ? '#10b981' : '#64748b'}
               strokeWidth="2.5"
             />
-            <g
-              transform="translate(1130, 340)"
-              className={pumps.CFP02.speedActual > 100 ? 'animate-spin-fast' : ''}
-              style={{ transformOrigin: '0 0' }}
-            >
-              <line x1="-10" y1="0" x2="10" y2="0" stroke="#fff" strokeWidth="2" />
-              <line x1="0" y1="-10" x2="0" y2="10" stroke="#fff" strokeWidth="2" />
+            <g transform="translate(1130, 340)">
+              <g className={pumps.CFP02.speedActual > 100 ? 'animate-spin-fast' : ''}>
+                <line x1="-10" y1="0" x2="10" y2="0" stroke="#fff" strokeWidth="2.5" />
+                <line x1="0" y1="-10" x2="0" y2="10" stroke="#fff" strokeWidth="2.5" />
+              </g>
             </g>
             <text x="1130" y="370" textAnchor="middle" fill="#fff" fontSize="10" fontWeight="700" fontFamily="var(--font-hmi)">
               CFP02
+            </text>
+            <text x="1130" y="382" textAnchor="middle" fill="#38bdf8" fontSize="8.5" fontFamily="var(--font-mono)">
+              {Math.round(pumps.CFP02.speedActual)} RPM
             </text>
           </g>
 
           {/* HV02 */}
           <g
             style={{ cursor: 'pointer' }}
-            onClick={() => setSelected({ type: 'vessel', id: 'HV02' })}
+            onClick={() => {
+              scadaAudio.playClick();
+              setSelected({ type: 'vessel', id: 'HV02' });
+            }}
           >
             <rect
               x="930"
@@ -671,7 +1153,7 @@ export const PidMimicScreen: React.FC = () => {
               height="180"
               rx="20"
               fill="url(#vesselShellGrad)"
-              stroke="#64748b"
+              stroke={hv02.isSterilized ? '#10b981' : '#64748b'}
               strokeWidth="2"
             />
             {hv02.levelPercent > 0 && (
@@ -684,113 +1166,56 @@ export const PidMimicScreen: React.FC = () => {
                 fill="url(#liquidGradHv)"
               />
             )}
-            <text x="980" y="435" textAnchor="middle" fill="#fff" fontSize="13" fontWeight="700" fontFamily="var(--font-hmi)">
+            <text x="980" y="432" textAnchor="middle" fill="#fff" fontSize="13" fontWeight="700" fontFamily="var(--font-hmi)">
               HV02 (1500 L)
             </text>
-            <text x="980" y="470" textAnchor="middle" fill="#38bdf8" fontSize="12" fontWeight="700" fontFamily="var(--font-mono)">
+            <text x="980" y="462" textAnchor="middle" fill="#38bdf8" fontSize="12" fontWeight="700" fontFamily="var(--font-mono)">
               {hv02.level.toFixed(0)} L ({hv02.levelPercent.toFixed(0)}%)
             </text>
-            <text x="980" y="490" textAnchor="middle" fill="#10b981" fontSize="11" fontFamily="var(--font-mono)">
+            <text x="980" y="482" textAnchor="middle" fill="#10b981" fontSize="10.5" fontFamily="var(--font-mono)">
               TS11: {hv02.temperature.toFixed(1)} °C
             </text>
-            <text x="980" y="508" textAnchor="middle" fill="#38bdf8" fontSize="11" fontFamily="var(--font-mono)">
+            <text x="980" y="500" textAnchor="middle" fill="#38bdf8" fontSize="10.5" fontFamily="var(--font-mono)">
               PT06: {hv02.pressure.toFixed(2)} Bar
             </text>
+            {hv02.isSterilized && (
+              <>
+                <rect x="945" y="536" width="70" height="16" rx="3" fill="#064e3b" stroke="#059669" strokeWidth="0.8" />
+                <text x="980" y="547" textAnchor="middle" fill="#6ee7b7" fontSize="8" fontWeight="700" fontFamily="var(--font-hmi)">
+                  ✓ STERILE
+                </text>
+              </>
+            )}
           </g>
 
           {/* ==================================================================== */}
           {/* INTERACTIVE SANITARY DIAPHRAGM VALVES */}
           {/* ==================================================================== */}
-
-          {/* PV10 - WFI Supply Valve */}
-          <g
-            transform="translate(230, 100)"
-            style={{ cursor: 'pointer' }}
-            onClick={() => setSelected({ type: 'valve', id: 'PV10' })}
-          >
-            <polygon points="0,0 20,10 0,20 20,0 0,10 20,20" fill={getValveColor('PV10')} stroke="#fff" strokeWidth="1" />
-            <text x="10" y="-4" textAnchor="middle" fill="#e2e8f0" fontSize="9" fontWeight="700" fontFamily="var(--font-mono)">PV10</text>
-          </g>
-
-          {/* PV14 - Pure Steam Top Valve */}
-          <g
-            transform="translate(230, 130)"
-            style={{ cursor: 'pointer' }}
-            onClick={() => setSelected({ type: 'valve', id: 'PV14' })}
-          >
-            <polygon points="0,0 20,10 0,20 20,0 0,10 20,20" fill={getValveColor('PV14')} stroke="#fff" strokeWidth="1" />
-            <text x="10" y="-4" textAnchor="middle" fill="#fb923c" fontSize="9" fontWeight="700" fontFamily="var(--font-mono)">PV14</text>
-          </g>
-
-          {/* PV01 - Nitrogen Pressurization */}
-          <g
-            transform="translate(230, 70)"
-            style={{ cursor: 'pointer' }}
-            onClick={() => setSelected({ type: 'valve', id: 'PV01' })}
-          >
-            <polygon points="0,0 20,10 0,20 20,0 0,10 20,20" fill={getValveColor('PV01')} stroke="#fff" strokeWidth="1" />
-            <text x="10" y="-4" textAnchor="middle" fill="#38bdf8" fontSize="9" fontWeight="700" fontFamily="var(--font-mono)">PV01</text>
-          </g>
-
-          {/* PV03 - Bottom Product Outlet Valve */}
-          <g
-            transform="translate(370, 540)"
-            style={{ cursor: 'pointer' }}
-            onClick={() => setSelected({ type: 'valve', id: 'PV03' })}
-          >
-            <polygon points="0,0 20,10 0,20 20,0 0,10 20,20" fill={getValveColor('PV03')} stroke="#fff" strokeWidth="1" />
-            <text x="10" y="32" textAnchor="middle" fill="#10b981" fontSize="9" fontWeight="700" fontFamily="var(--font-mono)">PV03</text>
-          </g>
-
-          {/* PV05 - Bottom Drain Valve */}
-          <g
-            transform="translate(260, 580)"
-            style={{ cursor: 'pointer' }}
-            onClick={() => setSelected({ type: 'valve', id: 'PV05' })}
-          >
-            <polygon points="0,0 20,10 0,20 20,0 0,10 20,20" fill={getValveColor('PV05')} stroke="#fff" strokeWidth="1" />
-            <text x="10" y="32" textAnchor="middle" fill="#64748b" fontSize="9" fontWeight="700" fontFamily="var(--font-mono)">PV05</text>
-          </g>
-
-          {/* PV30 - Filter 1 Inlet Valve */}
-          <g
-            transform="translate(570, 330)"
-            style={{ cursor: 'pointer' }}
-            onClick={() => setSelected({ type: 'valve', id: 'PV30' })}
-          >
-            <polygon points="0,0 20,10 0,20 20,0 0,10 20,20" fill={getValveColor('PV30')} stroke="#fff" strokeWidth="1" />
-            <text x="10" y="-4" textAnchor="middle" fill="#38bdf8" fontSize="9" fontWeight="700" fontFamily="var(--font-mono)">PV30</text>
-          </g>
-
-          {/* PV31 - Filter 2 Inlet Valve */}
-          <g
-            transform="translate(670, 330)"
-            style={{ cursor: 'pointer' }}
-            onClick={() => setSelected({ type: 'valve', id: 'PV31' })}
-          >
-            <polygon points="0,0 20,10 0,20 20,0 0,10 20,20" fill={getValveColor('PV31')} stroke="#fff" strokeWidth="1" />
-            <text x="10" y="-4" textAnchor="middle" fill="#38bdf8" fontSize="9" fontWeight="700" fontFamily="var(--font-mono)">PV31</text>
-          </g>
-
-          {/* PV40 - Holding Vessel 01 Feed Valve */}
-          <g
-            transform="translate(865, 200)"
-            style={{ cursor: 'pointer' }}
-            onClick={() => setSelected({ type: 'valve', id: 'PV40' })}
-          >
-            <polygon points="0,0 20,10 0,20 20,0 0,10 20,20" fill={getValveColor('PV40')} stroke="#fff" strokeWidth="1" />
-            <text x="10" y="-4" textAnchor="middle" fill="#10b981" fontSize="9" fontWeight="700" fontFamily="var(--font-mono)">PV40</text>
-          </g>
-
-          {/* PV41 - Holding Vessel 02 Feed Valve */}
-          <g
-            transform="translate(865, 470)"
-            style={{ cursor: 'pointer' }}
-            onClick={() => setSelected({ type: 'valve', id: 'PV41' })}
-          >
-            <polygon points="0,0 20,10 0,20 20,0 0,10 20,20" fill={getValveColor('PV41')} stroke="#fff" strokeWidth="1" />
-            <text x="10" y="-4" textAnchor="middle" fill="#10b981" fontSize="9" fontWeight="700" fontFamily="var(--font-mono)">PV41</text>
-          </g>
+          {renderValve('PV01', 220, 65, '#38bdf8', 'top')}
+          {renderValve('PV10', 220, 98, '#06b6d4', 'top')}
+          {renderValve('PV14', 220, 132, '#fb923c', 'top')}
+          {renderValve('PV19', 218, 225, '#fb923c', 'top')}
+          {renderValve('PV20', 218, 265, '#38bdf8', 'bottom')}
+          {renderValve('PV24', 160, 190, '#06b6d4', 'right', true)}
+          {renderValve('PV25', 202, 460, '#10b981', 'bottom')}
+          {renderValve('PV28', 105, 530, '#94a3b8', 'top')}
+          {renderValve('PV05', 240, 595, '#94a3b8', 'bottom')}
+          {renderValve('PV03', 382, 540, '#10b981', 'bottom')}
+          {renderValve('PV18', 460, 260, '#c084fc', 'right', true)}
+          {renderValve('PV35', 570, 132, '#fb923c', 'top')}
+          {renderValve('PV30', 570, 330, '#38bdf8', 'top')}
+          {renderValve('PV31', 680, 330, '#38bdf8', 'top')}
+          {renderValve('PV38', 628, 425, '#94a3b8', 'right', true)}
+          {renderValve('PV39', 732, 425, '#94a3b8', 'right', true)}
+          {renderValve('PV40', 865, 200, '#10b981', 'top')}
+          {renderValve('PV41', 865, 470, '#10b981', 'top')}
+          {renderValve('PV50', 1050, 280, '#10b981', 'top')}
+          {renderValve('PV51', 1050, 480, '#10b981', 'bottom')}
+          {renderValve('PV52', 1170, 330, '#10b981', 'top')}
+          {renderValve('PV95', 970, 92, '#38bdf8', 'right', true)}
+          {renderValve('PV135', 1055, 345, '#38bdf8', 'right', true)}
+          {renderValve('PV100', 970, 336, '#94a3b8', 'right', true)}
+          {renderValve('PV139', 970, 600, '#94a3b8', 'right', true)}
         </svg>
       </div>
     </div>

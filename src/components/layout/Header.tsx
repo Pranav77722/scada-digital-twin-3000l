@@ -17,6 +17,7 @@ export const Header: React.FC = () => {
   const setSpeed = useScadaStore((s) => s.setSpeed);
   const togglePause = useScadaStore((s) => s.togglePause);
   const setMode = useScadaStore((s) => s.setMode);
+  const setSterileMode = useScadaStore((s) => s.setSterileMode);
   const setEStop = useScadaStore((s) => s.setEStop);
   const loadPreset = useScadaStore((s) => s.loadPreset);
 
@@ -167,6 +168,34 @@ export const Header: React.FC = () => {
           </button>
         </div>
 
+        {/* Sterile Mode Selector */}
+        <button
+          onClick={() => {
+            scadaAudio.playClick();
+            setSterileMode(!plant.sterileMode);
+          }}
+          style={{
+            padding: '5px 10px',
+            fontSize: '11px',
+            fontFamily: 'var(--font-hmi)',
+            fontWeight: 700,
+            borderRadius: '6px',
+            border: `1px solid ${plant.sterileMode ? '#10b981' : '#334155'}`,
+            background: plant.sterileMode ? 'rgba(6, 78, 59, 0.8)' : '#07090e',
+            color: plant.sterileMode ? '#6ee7b7' : '#94a3b8',
+            display: 'flex',
+            alignItems: 'center',
+            gap: '5px',
+            cursor: 'pointer',
+            boxShadow: plant.sterileMode ? '0 0 10px rgba(16, 185, 129, 0.3)' : 'none',
+            transition: 'all 0.15s ease',
+          }}
+          title="Toggle Aseptic Sterile Mode (positive N2 blanket & sterile barrier monitoring)"
+        >
+          <Flame size={13} color={plant.sterileMode ? '#34d399' : '#64748b'} />
+          <span>STERILE: {plant.sterileMode ? 'ON' : 'OFF'}</span>
+        </button>
+
         {/* Speed Multiplier & Play/Pause */}
         <div
           style={{
@@ -247,6 +276,7 @@ export const Header: React.FC = () => {
           >
             <option value="" disabled>Load Demo Scenario...</option>
             <option value="clean">Reset / Standby Initial State</option>
+            <option value="sterile_filtration">Sterile Filtration &amp; Flow (Active Transfer)</option>
             <option value="sip_active">SIP Cycle (122°C Sterilization Hold + F0)</option>
             <option value="batch_ready">Batch Compounding (2400L WFI + Agitator)</option>
             <option value="fault_overpressure">Safety Trip (PT01 Overpressure &gt; 3.0 Bar)</option>

@@ -1,23 +1,22 @@
 // ============================================================================
 // 3D Digital Twin View - Interactive Three.js Industrial Cleanroom Simulation
 // 3000L Sterile Manufacturing Plant (MV01, MV02, HV01, HV02, CFP01-02, F01-02)
-// Full Cursor-Operated Raycasting, Dynamic Liquids, Rotating Agitators & Valves
+// Full Valve-Gated Liquid Flow Streams, Sight-Glass Tanks, Filters & Motors
 // ============================================================================
 
-import React, { useEffect, useRef, useState, useCallback } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import {
-  Box, Eye, RefreshCw, ZoomIn, ZoomOut, Play, Square,
-  RotateCw, Activity, Layers, Compass, Sliders, CheckCircle2,
-  MousePointer, Zap, ShieldAlert
+  Box, RefreshCw, ZoomIn, ZoomOut, RotateCw, MousePointer,
+  Zap, Flame, ShieldCheck
 } from 'lucide-react';
 import { useScadaStore } from '../../store/useScadaStore';
 import { scadaAudio } from '../../utils/soundEffects';
 
 interface HoveredItemInfo {
   id: string;
-  type: 'vessel' | 'valve' | 'pump' | 'mixer' | 'sensor';
+  type: 'vessel' | 'valve' | 'pump' | 'mixer' | 'sensor' | 'filter';
   name: string;
   description: string;
   statusText: string;
@@ -26,43 +25,58 @@ interface HoveredItemInfo {
   y: number;
 }
 
+interface FlowPipeVisual {
+  checkActive: (plant: ReturnType<typeof useScadaStore.getState>['plant']) => boolean;
+  coreMesh: THREE.Mesh;
+  beads: THREE.Mesh[];
+  start: THREE.Vector3;
+  end: THREE.Vector3;
+  phaseOffset: number;
+}
+
 export const Plant3DView: React.FC = () => {
   const mountRef = useRef<HTMLDivElement>(null);
   const setSelected = useScadaStore((s) => s.setSelectedEquipment);
   const setValve = useScadaStore((s) => s.setValve);
   const setMode = useScadaStore((s) => s.setMode);
+  const setSterileMode = useScadaStore((s) => s.setSterileMode);
+  const activateSterileReady = useScadaStore((s) => s.activateSterileReady);
   const plantMode = useScadaStore((s) => s.plant.mode);
 
-  // UI state for floating cursor tooltips and camera modes
   const [hoveredItem, setHoveredItem] = useState<HoveredItemInfo | null>(null);
   const [activeView, setActiveView] = useState<string>('overview');
   const [autoRotate, setAutoRotate] = useState<boolean>(false);
+  const autoRotateRef = useRef<boolean>(false);
+  useEffect(() => {
+    autoRotateRef.current = autoRotate;
+  }, [autoRotate]);
   const [hudVessel, setHudVessel] = useState<'MV01' | 'MV02' | 'HV01' | 'HV02'>('MV01');
 
-  // References for Three.js animations & interactions
   const controlsRef = useRef<OrbitControls | null>(null);
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
   const targetCamPosRef = useRef<THREE.Vector3 | null>(null);
   const targetCamLookRef = useRef<THREE.Vector3 | null>(null);
 
-  // Dynamic mesh references
   const agitatorMv01Ref = useRef<THREE.Group | null>(null);
   const agitatorMv02Ref = useRef<THREE.Group | null>(null);
   const liquidMv01MeshRef = useRef<THREE.Mesh | null>(null);
   const liquidMv02MeshRef = useRef<THREE.Mesh | null>(null);
   const liquidHv01MeshRef = useRef<THREE.Mesh | null>(null);
   const liquidHv02MeshRef = useRef<THREE.Mesh | null>(null);
+  const sightLiquidMv01Ref = useRef<THREE.Mesh | null>(null);
+  const sightLiquidHv01Ref = useRef<THREE.Mesh | null>(null);
+  const sightLiquidHv02Ref = useRef<THREE.Mesh | null>(null);
   const pumpCfp01RotorRef = useRef<THREE.Mesh | null>(null);
   const pumpCfp02RotorRef = useRef<THREE.Mesh | null>(null);
-  const flowParticlesRef = useRef<THREE.Points | null>(null);
+  const filterF01FluidRef = useRef<THREE.Mesh | null>(null);
+  const filterF02FluidRef = useRef<THREE.Mesh | null>(null);
+  const filterF01CollarRef = useRef<THREE.Mesh | null>(null);
+  const filterF02CollarRef = useRef<THREE.Mesh | null>(null);
 
-  // Valve mesh map: valveId -> { ringMesh: THREE.Mesh, lightMesh: THREE.PointLight }
-  const valvesVisualsRef = useRef<Map<string, { ring: THREE.Mesh; light?: THREE.PointLight }>>(new Map());
-
-  // Interactive targets collection for raycasting
+  const valvesVisualsRef = useRef<Map<string, { ring: THREE.Mesh; bonnet: THREE.Mesh; baseY: number }>>(new Map());
+  const flowPipesRef = useRef<FlowPipeVisual[]>([]);
   const interactiveObjectsRef = useRef<THREE.Object3D[]>([]);
 
-  // Projected 2D screen positions for 3D floating tag billboards
   const [billboardPositions, setBillboardPositions] = useState<{
     MV01: { x: number; y: number; visible: boolean };
     MV02: { x: number; y: number; visible: boolean };
@@ -75,21 +89,16 @@ export const Plant3DView: React.FC = () => {
     HV02: { x: 0, y: 0, visible: false },
   });
 
-  // World coordinates of major equipment for floating badges
   const worldPositionsRef = useRef({
-    MV01: new THREE.Vector3(-6, 8.8, 0),
-    MV02: new THREE.Vector3(-13, 5.8, 0),
-    HV01: new THREE.Vector3(7.5, 7.2, -4.0),
-    HV02: new THREE.Vector3(7.5, 7.2, 4.0),
+    MV01: new THREE.Vector3(-6, 9.2, 0),
+    MV02: new THREE.Vector3(-13, 6.2, 0),
+    HV01: new THREE.Vector3(7.5, 7.6, -4.0),
+    HV02: new THREE.Vector3(7.5, 7.6, 4.0),
   });
 
-  // Mouse hover highlight tracking
   const hoveredMeshRef = useRef<THREE.Mesh | null>(null);
   const originalMaterialRef = useRef<THREE.Material | THREE.Material[] | null>(null);
 
-  // ==========================================================================
-  // Three.js Scene Setup & Initialization
-  // ==========================================================================
   useEffect(() => {
     if (!mountRef.current) return;
 
@@ -97,17 +106,17 @@ export const Plant3DView: React.FC = () => {
     let width = container.clientWidth || window.innerWidth;
     let height = container.clientHeight || window.innerHeight;
 
-    // 1. Scene & Environment
+    valvesVisualsRef.current.clear();
+    flowPipesRef.current = [];
+
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(0x060911);
-    scene.fog = new THREE.FogExp2(0x060911, 0.015);
+    scene.fog = new THREE.FogExp2(0x060911, 0.013);
 
-    // 2. Camera Setup
     const camera = new THREE.PerspectiveCamera(45, width / height, 0.1, 1000);
     camera.position.set(0, 16, 32);
     cameraRef.current = camera;
 
-    // 3. WebGL Renderer
     const renderer = new THREE.WebGLRenderer({
       antialias: true,
       alpha: false,
@@ -122,19 +131,17 @@ export const Plant3DView: React.FC = () => {
 
     container.appendChild(renderer.domElement);
 
-    // 4. Orbit Controls (Smooth cursor panning, rotating, zooming)
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
     controls.dampingFactor = 0.06;
-    controls.maxPolarAngle = Math.PI / 2 - 0.02; // Prevent going beneath floor
+    controls.maxPolarAngle = Math.PI / 2 - 0.02;
     controls.minDistance = 4;
     controls.maxDistance = 75;
     controls.target.set(0, 4.2, 0);
     controlsRef.current = controls;
 
-    // 5. Lighting System (Industrial Cleanroom Illumination)
-    const ambientLight = new THREE.AmbientLight(0xffffff, 0.85);
-    scene.add(ambientLight);
+    // Lighting
+    scene.add(new THREE.AmbientLight(0xffffff, 0.9));
 
     const mainKeyLight = new THREE.DirectionalLight(0xf0f9ff, 1.9);
     mainKeyLight.position.set(20, 30, 22);
@@ -154,15 +161,26 @@ export const Plant3DView: React.FC = () => {
     coolRimLight.position.set(-25, 18, -18);
     scene.add(coolRimLight);
 
-    const warmFillLight = new THREE.DirectionalLight(0xffedd5, 0.6);
+    const warmFillLight = new THREE.DirectionalLight(0xffedd5, 0.65);
     warmFillLight.position.set(0, 10, -25);
     scene.add(warmFillLight);
 
-    // 6. Common Cleanroom Materials
+    // Materials
     const stainlessMaterial = new THREE.MeshStandardMaterial({
       color: 0xd1d5db,
-      metalness: 0.88,
+      metalness: 0.85,
       roughness: 0.24,
+    });
+
+    // Semi-transparent cutaway stainless shell so liquid levels & agitators are visible inside
+    const tankViewportMaterial = new THREE.MeshPhysicalMaterial({
+      color: 0xcbd5e1,
+      metalness: 0.35,
+      roughness: 0.15,
+      transparent: true,
+      opacity: 0.32,
+      depthWrite: false,
+      side: THREE.DoubleSide,
     });
 
     const polishedMirrorSteel = new THREE.MeshStandardMaterial({
@@ -189,37 +207,38 @@ export const Plant3DView: React.FC = () => {
       roughness: 0.28,
     });
 
-    const pipeMaterial = new THREE.MeshStandardMaterial({
-      color: 0x94a3b8,
-      metalness: 0.85,
-      roughness: 0.2,
+    const glassMaterial = new THREE.MeshPhysicalMaterial({
+      color: 0xe0f2fe,
+      transparent: true,
+      opacity: 0.38,
+      roughness: 0.08,
+      depthWrite: false,
     });
 
-    const glassMaterial = new THREE.MeshPhysicalMaterial({
-      color: 0xffffff,
+    const pipeShellMaterial = new THREE.MeshStandardMaterial({
+      color: 0x64748b,
+      metalness: 0.55,
+      roughness: 0.25,
       transparent: true,
-      opacity: 0.4,
-      transmission: 0.88,
-      roughness: 0.08,
-      ior: 1.5,
+      opacity: 0.42,
+      depthWrite: false,
     });
 
     const liquidMaterial = new THREE.MeshStandardMaterial({
-      color: 0x0284c7,
+      color: 0x0ea5e9,
+      emissive: 0x0369a1,
+      emissiveIntensity: 0.35,
       transparent: true,
-      opacity: 0.78,
+      opacity: 0.82,
       roughness: 0.12,
-      metalness: 0.15,
+      metalness: 0.1,
     });
 
-    // 7. Cleanroom Grade B Floor & Skid Platform
-    const floorGeo = new THREE.PlaneGeometry(90, 90);
-    const floorMat = new THREE.MeshStandardMaterial({
-      color: 0x080e18,
-      roughness: 0.45,
-      metalness: 0.25,
-    });
-    const floor = new THREE.Mesh(floorGeo, floorMat);
+    // Floor & Skid
+    const floor = new THREE.Mesh(
+      new THREE.PlaneGeometry(90, 90),
+      new THREE.MeshStandardMaterial({ color: 0x080e18, roughness: 0.45, metalness: 0.25 })
+    );
     floor.rotation.x = -Math.PI / 2;
     floor.receiveShadow = true;
     scene.add(floor);
@@ -228,34 +247,30 @@ export const Plant3DView: React.FC = () => {
     gridHelper.position.y = 0.01;
     scene.add(gridHelper);
 
-    // Mezzanine Skid Platform
-    const skidPlatformGeo = new THREE.BoxGeometry(36, 0.4, 20);
-    const skidMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.85, roughness: 0.3 });
-    const skidPlatform = new THREE.Mesh(skidPlatformGeo, skidMat);
+    const skidPlatform = new THREE.Mesh(
+      new THREE.BoxGeometry(38, 0.4, 20),
+      new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.85, roughness: 0.3 })
+    );
     skidPlatform.position.set(0, 0.2, 0);
     skidPlatform.receiveShadow = true;
     scene.add(skidPlatform);
 
-    // Skid Safety Yellow Edge Border
-    const borderGeo = new THREE.BoxGeometry(36.2, 0.45, 0.15);
     const borderMat = new THREE.MeshStandardMaterial({ color: 0xeab308, roughness: 0.4 });
-    const borderFront = new THREE.Mesh(borderGeo, borderMat);
+    const borderFront = new THREE.Mesh(new THREE.BoxGeometry(38.2, 0.45, 0.15), borderMat);
     borderFront.position.set(0, 0.22, 10.05);
     scene.add(borderFront);
-    const borderBack = new THREE.Mesh(borderGeo, borderMat);
+    const borderBack = new THREE.Mesh(new THREE.BoxGeometry(38.2, 0.45, 0.15), borderMat);
     borderBack.position.set(0, 0.22, -10.05);
     scene.add(borderBack);
 
-    // List of interactive clickable objects
     const interactiveObjects: THREE.Object3D[] = [];
     interactiveObjectsRef.current = interactiveObjects;
 
-    // Helper: Assign interactive metadata
     const makeInteractive = (
       obj: THREE.Object3D,
       meta: {
         id: string;
-        type: 'vessel' | 'valve' | 'pump' | 'mixer' | 'sensor';
+        type: 'vessel' | 'valve' | 'pump' | 'mixer' | 'sensor' | 'filter';
         name: string;
         desc: string;
       }
@@ -270,25 +285,31 @@ export const Plant3DView: React.FC = () => {
     };
 
     // ========================================================================
-    // VESSEL 1: MV01 - 3000L STERILE MANUFACTURING VESSEL (Center-Left)
+    // VESSEL 1: MV01 - 3000L STERILE MANUFACTURING VESSEL
     // ========================================================================
     const mv01Group = new THREE.Group();
     mv01Group.position.set(-6, 0, 0);
-
     const tankRadius = 2.4;
     const tankHeight = 5.6;
 
-    // Tank Main Cylindrical Shell
     const mv01BodyMesh = new THREE.Mesh(
-      new THREE.CylinderGeometry(tankRadius, tankRadius, tankHeight, 36),
-      stainlessMaterial
+      new THREE.CylinderGeometry(tankRadius, tankRadius, tankHeight, 36, 1, true),
+      tankViewportMaterial
     );
     mv01BodyMesh.position.y = tankHeight / 2 + 1.2;
-    mv01BodyMesh.castShadow = true;
-    mv01BodyMesh.receiveShadow = true;
     mv01Group.add(mv01BodyMesh);
 
-    // Top Dished Head (ASME Flanged & Dished)
+    // Top & bottom stainless rings around cutaway cylinder
+    [1.25, 4.0, 6.75].forEach((bandY) => {
+      const band = new THREE.Mesh(
+        new THREE.TorusGeometry(tankRadius + 0.03, 0.07, 12, 36),
+        polishedMirrorSteel
+      );
+      band.rotation.x = Math.PI / 2;
+      band.position.y = bandY;
+      mv01Group.add(band);
+    });
+
     const mv01TopHead = new THREE.Mesh(
       new THREE.SphereGeometry(tankRadius, 36, 18, 0, Math.PI * 2, 0, Math.PI / 2),
       stainlessMaterial
@@ -297,7 +318,6 @@ export const Plant3DView: React.FC = () => {
     mv01TopHead.castShadow = true;
     mv01Group.add(mv01TopHead);
 
-    // Bottom Dished Head
     const mv01BotHead = new THREE.Mesh(
       new THREE.SphereGeometry(tankRadius, 36, 18, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2),
       stainlessMaterial
@@ -306,31 +326,31 @@ export const Plant3DView: React.FC = () => {
     mv01BotHead.castShadow = true;
     mv01Group.add(mv01BotHead);
 
-    // Front Sight Glass Column (Visual liquid level indicator)
-    const sightGlassFrame = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.38, 0.38, 4.4, 20),
-      polishedMirrorSteel
-    );
-    sightGlassFrame.position.set(0, 4.0, tankRadius + 0.08);
-    mv01Group.add(sightGlassFrame);
-
+    // Sight Glass & Dynamic Sight-Glass Liquid Column
     const sightGlassWindow = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.32, 0.32, 4.0, 20),
+      new THREE.CylinderGeometry(0.24, 0.24, 4.8, 16),
       glassMaterial
     );
-    sightGlassWindow.position.set(0, 4.0, tankRadius + 0.12);
+    sightGlassWindow.position.set(0, 4.0, tankRadius + 0.14);
     mv01Group.add(sightGlassWindow);
 
-    // Dynamic Liquid Mesh inside MV01
+    const mv01SightLiquid = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.16, 0.16, 1, 16),
+      liquidMaterial.clone()
+    );
+    mv01SightLiquid.position.set(0, 1.6, tankRadius + 0.14);
+    mv01Group.add(mv01SightLiquid);
+    sightLiquidMv01Ref.current = mv01SightLiquid;
+
+    // Internal Liquid Volume
     const mv01LiquidMesh = new THREE.Mesh(
-      new THREE.CylinderGeometry(tankRadius * 0.94, tankRadius * 0.94, 1, 28),
+      new THREE.CylinderGeometry(tankRadius * 0.93, tankRadius * 0.93, 1, 28),
       liquidMaterial.clone()
     );
     mv01LiquidMesh.position.set(0, 1.8, 0);
     mv01Group.add(mv01LiquidMesh);
     liquidMv01MeshRef.current = mv01LiquidMesh;
 
-    // MV01 4 Support Legs with LC03 Load Cell Sensors
     for (let i = 0; i < 4; i++) {
       const angle = (i * Math.PI) / 2 + Math.PI / 4;
       const legX = Math.cos(angle) * (tankRadius + 0.25);
@@ -341,7 +361,6 @@ export const Plant3DView: React.FC = () => {
       leg.castShadow = true;
       mv01Group.add(leg);
 
-      // Load cell transducer disc (LC03)
       const loadCell = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 0.2, 16), darkAlloyMaterial);
       loadCell.position.set(legX, 0.1, legZ);
       mv01Group.add(loadCell);
@@ -350,37 +369,30 @@ export const Plant3DView: React.FC = () => {
     // Top Agitator Motor MM01
     const mm01Group = new THREE.Group();
     mm01Group.position.set(0, tankHeight + tankRadius + 1.2, 0);
-
     const motorHousing = new THREE.Mesh(new THREE.CylinderGeometry(0.65, 0.72, 1.5, 20), blueMotorMaterial);
     motorHousing.castShadow = true;
     mm01Group.add(motorHousing);
-
     const motorTerminalBox = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.5, 0.4), darkAlloyMaterial);
     motorTerminalBox.position.set(0.65, 0.2, 0);
     mm01Group.add(motorTerminalBox);
-
     mv01Group.add(mm01Group);
 
-    // Rotating Agitator Shaft & Dual Impellers
     const agitatorMv01Group = new THREE.Group();
     agitatorMv01Group.position.set(0, 1.2, 0);
-
     const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, tankHeight + 1.0, 14), polishedMirrorSteel);
     shaft.position.y = (tankHeight + 1.0) / 2;
     agitatorMv01Group.add(shaft);
 
-    // Lower Pitched Turbine Impeller
-    const blade1 = new THREE.Mesh(new THREE.BoxGeometry(2.9, 0.35, 0.1), polishedMirrorSteel);
+    const blade1 = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.35, 0.12), polishedMirrorSteel);
     blade1.position.y = 1.3;
     agitatorMv01Group.add(blade1);
 
-    const blade2 = new THREE.Mesh(new THREE.BoxGeometry(2.9, 0.35, 0.1), polishedMirrorSteel);
+    const blade2 = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.35, 0.12), polishedMirrorSteel);
     blade2.position.y = 1.3;
     blade2.rotation.y = Math.PI / 2;
     agitatorMv01Group.add(blade2);
 
-    // Upper Anchor Impeller
-    const blade3 = new THREE.Mesh(new THREE.BoxGeometry(2.5, 0.3, 0.08), polishedMirrorSteel);
+    const blade3 = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.3, 0.1), polishedMirrorSteel);
     blade3.position.y = 3.6;
     blade3.rotation.y = Math.PI / 4;
     agitatorMv01Group.add(blade3);
@@ -398,26 +410,34 @@ export const Plant3DView: React.FC = () => {
       id: 'MM01',
       type: 'mixer',
       name: 'Main Mixing Motor MM01',
-      desc: 'Top-Mounted VFD Agitator (0-150 RPM) with Low-Level Safety Interlock',
+      desc: 'Top-Mounted VFD Agitator (0-350 RPM) with Low-Level Safety Interlock',
     });
     scene.add(mv01Group);
 
     // ========================================================================
-    // VESSEL 2: MV02 - 500L MAKEUP VESSEL (Left Suite)
+    // VESSEL 2: MV02 - 500L MAKEUP VESSEL
     // ========================================================================
     const mv02Group = new THREE.Group();
     mv02Group.position.set(-13, 0, 0);
-
     const mv02Radius = 1.35;
     const mv02Height = 3.4;
 
     const mv02Body = new THREE.Mesh(
-      new THREE.CylinderGeometry(mv02Radius, mv02Radius, mv02Height, 28),
-      stainlessMaterial
+      new THREE.CylinderGeometry(mv02Radius, mv02Radius, mv02Height, 28, 1, true),
+      tankViewportMaterial
     );
     mv02Body.position.y = mv02Height / 2 + 0.9;
-    mv02Body.castShadow = true;
     mv02Group.add(mv02Body);
+
+    [0.95, 4.25].forEach((bandY) => {
+      const band = new THREE.Mesh(
+        new THREE.TorusGeometry(mv02Radius + 0.02, 0.05, 10, 28),
+        polishedMirrorSteel
+      );
+      band.rotation.x = Math.PI / 2;
+      band.position.y = bandY;
+      mv02Group.add(band);
+    });
 
     const mv02Top = new THREE.Mesh(
       new THREE.SphereGeometry(mv02Radius, 28, 14, 0, Math.PI * 2, 0, Math.PI / 2),
@@ -426,29 +446,39 @@ export const Plant3DView: React.FC = () => {
     mv02Top.position.y = mv02Height + 0.9;
     mv02Group.add(mv02Top);
 
-    // Dynamic Liquid inside MV02
+    const mv02Bot = new THREE.Mesh(
+      new THREE.SphereGeometry(mv02Radius, 28, 14, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2),
+      stainlessMaterial
+    );
+    mv02Bot.position.y = 0.9;
+    mv02Group.add(mv02Bot);
+
     const mv02LiquidMesh = new THREE.Mesh(
-      new THREE.CylinderGeometry(mv02Radius * 0.92, mv02Radius * 0.92, 1, 24),
-      liquidMaterial.clone()
+      new THREE.CylinderGeometry(mv02Radius * 0.9, mv02Radius * 0.9, 1, 24),
+      new THREE.MeshStandardMaterial({
+        color: 0x0d9488,
+        emissive: 0x0f766e,
+        emissiveIntensity: 0.3,
+        transparent: true,
+        opacity: 0.82,
+        roughness: 0.14,
+      })
     );
     mv02LiquidMesh.position.set(0, 1.4, 0);
     mv02Group.add(mv02LiquidMesh);
     liquidMv02MeshRef.current = mv02LiquidMesh;
 
-    // MV02 Agitator Motor MM02
     const mm02Group = new THREE.Group();
     mm02Group.position.set(0, mv02Height + mv02Radius + 0.9, 0);
-    const mm02Motor = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.48, 1.1, 16), blueMotorMaterial);
-    mm02Group.add(mm02Motor);
+    mm02Group.add(new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.48, 1.1, 16), blueMotorMaterial));
     mv02Group.add(mm02Group);
 
-    // Rotating Agitator Shaft for MV02
     const agitatorMv02Group = new THREE.Group();
     agitatorMv02Group.position.set(0, 0.9, 0);
     const shaftMv02 = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, mv02Height, 12), polishedMirrorSteel);
     shaftMv02.position.y = mv02Height / 2;
     agitatorMv02Group.add(shaftMv02);
-    const bladeMv02 = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.25, 0.08), polishedMirrorSteel);
+    const bladeMv02 = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.25, 0.08), polishedMirrorSteel);
     bladeMv02.position.y = 1.0;
     agitatorMv02Group.add(bladeMv02);
     mv02Group.add(agitatorMv02Group);
@@ -464,224 +494,261 @@ export const Plant3DView: React.FC = () => {
       id: 'MM02',
       type: 'mixer',
       name: 'Makeup Agitator MM02',
-      desc: 'High-Shear Agitation Motor (0-200 RPM)',
+      desc: 'High-Shear Agitation Motor (0-350 RPM)',
     });
     scene.add(mv02Group);
 
     // ========================================================================
-    // DUAL CARTRIDGE FILTER SKID F01 & F02 (Center Skid)
+    // DUAL CARTRIDGE FILTER SKID F01 (0.45um) & F02 (0.22um)
     // ========================================================================
     const filterSkidGroup = new THREE.Group();
     filterSkidGroup.position.set(0.6, 0, -0.8);
 
-    [-1.0, 1.0].forEach((xPos, idx) => {
-      const fTag = idx === 0 ? 'F01' : 'F02';
+    [
+      { xPos: -1.0, tag: 'F01' as const, micron: '0.45 µm' },
+      { xPos: 1.0, tag: 'F02' as const, micron: '0.22 µm' },
+    ].forEach(({ xPos, tag, micron }) => {
       const fGroup = new THREE.Group();
       fGroup.position.set(xPos, 0, 0);
 
-      // Sanitary filter bowl
-      const fBody = new THREE.Mesh(new THREE.CylinderGeometry(0.48, 0.48, 3.4, 24), polishedMirrorSteel);
+      // Transparent Sanitary Inspection Bowl
+      const fBody = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.52, 0.52, 3.2, 24),
+        glassMaterial
+      );
       fBody.position.y = 2.4;
-      fBody.castShadow = true;
       fGroup.add(fBody);
 
-      // Sanitary top dome with clamp
+      // Internal Pleated Filter Cartridge Core
+      const fCartridge = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.24, 0.24, 2.7, 16),
+        new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.6, metalness: 0.1 })
+      );
+      fCartridge.position.y = 2.35;
+      fGroup.add(fCartridge);
+
+      // Live Fluid Sleeve Inside Filter Housing
+      const fFluidMat = new THREE.MeshStandardMaterial({
+        color: 0x10b981,
+        emissive: 0x059669,
+        emissiveIntensity: 0.65,
+        transparent: true,
+        opacity: 0.6,
+      });
+      const fFluid = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.45, 2.9, 20), fFluidMat);
+      fFluid.position.y = 2.38;
+      fFluid.visible = false;
+      fGroup.add(fFluid);
+
+      // Top Dome & Base Flange
       const fDome = new THREE.Mesh(
-        new THREE.SphereGeometry(0.48, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2),
+        new THREE.SphereGeometry(0.52, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2),
         polishedMirrorSteel
       );
-      fDome.position.y = 4.1;
+      fDome.position.y = 4.0;
       fGroup.add(fDome);
 
-      // Tri-clamp center ring
-      const clampRing = new THREE.Mesh(new THREE.TorusGeometry(0.52, 0.06, 12, 24), darkAlloyMaterial);
-      clampRing.position.y = 2.4;
+      const fBase = new THREE.Mesh(new THREE.CylinderGeometry(0.54, 0.58, 0.45, 24), polishedMirrorSteel);
+      fBase.position.y = 0.65;
+      fGroup.add(fBase);
+
+      // Sterile Status Collar Ring
+      const collarMat = new THREE.MeshStandardMaterial({
+        color: 0x475569,
+        emissive: 0x000000,
+        roughness: 0.25,
+      });
+      const clampRing = new THREE.Mesh(new THREE.TorusGeometry(0.56, 0.07, 12, 24), collarMat);
+      clampRing.position.y = 3.95;
       clampRing.rotation.x = Math.PI / 2;
       fGroup.add(clampRing);
+
+      if (tag === 'F01') {
+        filterF01FluidRef.current = fFluid;
+        filterF01CollarRef.current = clampRing;
+      } else {
+        filterF02FluidRef.current = fFluid;
+        filterF02CollarRef.current = clampRing;
+      }
 
       filterSkidGroup.add(fGroup);
 
       makeInteractive(fGroup, {
-        id: fTag,
-        type: 'sensor',
-        name: `Cartridge Filter ${fTag} (0.22µm)`,
-        desc: 'Sterilizing-Grade Membrane Filter Housing with Differential Pressure Monitoring',
+        id: tag,
+        type: 'filter',
+        name: `Cartridge Filter ${tag} (${micron})`,
+        desc: 'Sterilizing-Grade Membrane Filter Housing with ΔP, Integrity & SIP Tracking',
       });
     });
 
     scene.add(filterSkidGroup);
 
     // ========================================================================
-    // VESSEL 3 & 4: HV01 & HV02 - 1500L STERILE HOLDING SUITE (Right Side)
+    // HOLDING VESSELS HV01 & HV02 (1500 L)
     // ========================================================================
     const hvRadius = 1.85;
     const hvHeight = 4.6;
 
-    // HV01 (Holding Vessel 1)
-    const hv01Group = new THREE.Group();
-    hv01Group.position.set(7.5, 0, -4.0);
-
-    const hv01Body = new THREE.Mesh(new THREE.CylinderGeometry(hvRadius, hvRadius, hvHeight, 32), stainlessMaterial);
-    hv01Body.position.y = hvHeight / 2 + 1.0;
-    hv01Body.castShadow = true;
-    hv01Group.add(hv01Body);
-
-    const hv01Top = new THREE.Mesh(
-      new THREE.SphereGeometry(hvRadius, 32, 16, 0, Math.PI * 2, 0, Math.PI / 2),
-      stainlessMaterial
-    );
-    hv01Top.position.y = hvHeight + 1.0;
-    hv01Group.add(hv01Top);
-
-    // Sight glass & liquid for HV01
-    const hv01Glass = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.25, 3.6, 16), glassMaterial);
-    hv01Glass.position.set(0, 3.2, hvRadius + 0.08);
-    hv01Group.add(hv01Glass);
-
-    const hv01LiquidMesh = new THREE.Mesh(
-      new THREE.CylinderGeometry(hvRadius * 0.93, hvRadius * 0.93, 1, 24),
-      liquidMaterial.clone()
-    );
-    hv01LiquidMesh.position.set(0, 1.5, 0);
-    hv01Group.add(hv01LiquidMesh);
-    liquidHv01MeshRef.current = hv01LiquidMesh;
-
-    makeInteractive(hv01Group, {
-      id: 'HV01',
-      type: 'vessel',
-      name: 'Holding Vessel HV01 (1500L)',
-      desc: 'Sterile Product Holding Vessel with 0.5 Bar Nitrogen Blanket for Filling Line',
-    });
-    scene.add(hv01Group);
-
-    // HV02 (Holding Vessel 2)
-    const hv02Group = new THREE.Group();
-    hv02Group.position.set(7.5, 0, 4.0);
-
-    const hv02Body = new THREE.Mesh(new THREE.CylinderGeometry(hvRadius, hvRadius, hvHeight, 32), stainlessMaterial);
-    hv02Body.position.y = hvHeight / 2 + 1.0;
-    hv02Body.castShadow = true;
-    hv02Group.add(hv02Body);
-
-    const hv02Top = new THREE.Mesh(
-      new THREE.SphereGeometry(hvRadius, 32, 16, 0, Math.PI * 2, 0, Math.PI / 2),
-      stainlessMaterial
-    );
-    hv02Top.position.y = hvHeight + 1.0;
-    hv02Group.add(hv02Top);
-
-    // Sight glass & liquid for HV02
-    const hv02Glass = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.25, 3.6, 16), glassMaterial);
-    hv02Glass.position.set(0, 3.2, hvRadius + 0.08);
-    hv02Group.add(hv02Glass);
-
-    const hv02LiquidMesh = new THREE.Mesh(
-      new THREE.CylinderGeometry(hvRadius * 0.93, hvRadius * 0.93, 1, 24),
-      liquidMaterial.clone()
-    );
-    hv02LiquidMesh.position.set(0, 1.5, 0);
-    hv02Group.add(hv02LiquidMesh);
-    liquidHv02MeshRef.current = hv02LiquidMesh;
-
-    makeInteractive(hv02Group, {
-      id: 'HV02',
-      type: 'vessel',
-      name: 'Holding Vessel HV02 (1500L)',
-      desc: 'Secondary Sterile Product Holding Vessel with Nitrogen Overpressure',
-    });
-    scene.add(hv02Group);
-
-    // ========================================================================
-    // SANITARY CENTRIFUGAL PUMPS CFP01 & CFP02
-    // ========================================================================
-    // CFP01: Transfer pump from MV01 to Filter Skid
-    const cfp01Group = new THREE.Group();
-    cfp01Group.position.set(-2.2, 0.3, -1.0);
-
-    const pumpBase = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.25, 1.0), darkAlloyMaterial);
-    cfp01Group.add(pumpBase);
-
-    const pumpVolute = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.5, 0.45, 20), pumpCasingMaterial);
-    pumpVolute.rotation.z = Math.PI / 2;
-    pumpVolute.position.set(-0.3, 0.45, 0);
-    cfp01Group.add(pumpVolute);
-
-    const pumpMotor = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.38, 0.8, 16), blueMotorMaterial);
-    pumpMotor.rotation.z = Math.PI / 2;
-    pumpMotor.position.set(0.35, 0.45, 0);
-    cfp01Group.add(pumpMotor);
-
-    // Spinning impeller indicator disc
-    const pumpRotor = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, 0.05, 12), polishedMirrorSteel);
-    pumpRotor.rotation.z = Math.PI / 2;
-    pumpRotor.position.set(-0.55, 0.45, 0);
-    cfp01Group.add(pumpRotor);
-    pumpCfp01RotorRef.current = pumpRotor;
-
-    makeInteractive(cfp01Group, {
-      id: 'CFP01',
-      type: 'pump',
-      name: 'Centrifugal Transfer Pump CFP01',
-      desc: 'Sanitary Filtration Feed Pump (0-2800 RPM VFD Controlled)',
-    });
-    scene.add(cfp01Group);
-
-    // CFP02: Transfer pump from HV01 to Filling Line
-    const cfp02Group = new THREE.Group();
-    cfp02Group.position.set(11.5, 0.3, -2.0);
-
-    const pump2Base = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.25, 0.9), darkAlloyMaterial);
-    cfp02Group.add(pump2Base);
-
-    const pump2Volute = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.45, 0.4, 18), pumpCasingMaterial);
-    pump2Volute.rotation.z = Math.PI / 2;
-    pump2Volute.position.set(-0.25, 0.45, 0);
-    cfp02Group.add(pump2Volute);
-
-    const pump2Motor = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.35, 0.7, 16), blueMotorMaterial);
-    pump2Motor.rotation.z = Math.PI / 2;
-    pump2Motor.position.set(0.3, 0.45, 0);
-    cfp02Group.add(pump2Motor);
-
-    const pump2Rotor = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.38, 0.05, 12), polishedMirrorSteel);
-    pump2Rotor.rotation.z = Math.PI / 2;
-    pump2Rotor.position.set(-0.48, 0.45, 0);
-    cfp02Group.add(pump2Rotor);
-    pumpCfp02RotorRef.current = pump2Rotor;
-
-    makeInteractive(cfp02Group, {
-      id: 'CFP02',
-      type: 'pump',
-      name: 'Filling Line Feed Pump CFP02',
-      desc: 'Product Discharge Pump from Sterile Holding Tanks to Packaging Line',
-    });
-    scene.add(cfp02Group);
-
-    // ========================================================================
-    // SANITARY VALVES & PIPING NETWORK
-    // ========================================================================
-    // Helper to create an interactive 3D valve actuator placed on pipes
-    const createValve3D = (
-      id: string,
-      name: string,
-      pos: THREE.Vector3,
-      rotationAxis: 'x' | 'y' | 'z' = 'y'
+    const buildHoldingTank = (
+      id: 'HV01' | 'HV02',
+      zPos: number,
+      desc: string,
+      liquidRef: React.MutableRefObject<THREE.Mesh | null>,
+      sightRef: React.MutableRefObject<THREE.Mesh | null>
     ) => {
+      const hvGroup = new THREE.Group();
+      hvGroup.position.set(7.5, 0, zPos);
+
+      const hvBody = new THREE.Mesh(
+        new THREE.CylinderGeometry(hvRadius, hvRadius, hvHeight, 32, 1, true),
+        tankViewportMaterial
+      );
+      hvBody.position.y = hvHeight / 2 + 1.0;
+      hvGroup.add(hvBody);
+
+      [1.05, 5.55].forEach((bandY) => {
+        const band = new THREE.Mesh(
+          new THREE.TorusGeometry(hvRadius + 0.02, 0.06, 10, 32),
+          polishedMirrorSteel
+        );
+        band.rotation.x = Math.PI / 2;
+        band.position.y = bandY;
+        hvGroup.add(band);
+      });
+
+      const hvTop = new THREE.Mesh(
+        new THREE.SphereGeometry(hvRadius, 32, 16, 0, Math.PI * 2, 0, Math.PI / 2),
+        stainlessMaterial
+      );
+      hvTop.position.y = hvHeight + 1.0;
+      hvGroup.add(hvTop);
+
+      const hvBot = new THREE.Mesh(
+        new THREE.SphereGeometry(hvRadius, 32, 16, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2),
+        stainlessMaterial
+      );
+      hvBot.position.y = 1.0;
+      hvGroup.add(hvBot);
+
+      const hvGlass = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 3.8, 16), glassMaterial);
+      hvGlass.position.set(0, 3.3, hvRadius + 0.12);
+      hvGroup.add(hvGlass);
+
+      const hvSightLiq = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.14, 0.14, 1, 14),
+        new THREE.MeshStandardMaterial({
+          color: 0x10b981,
+          emissive: 0x059669,
+          emissiveIntensity: 0.4,
+          transparent: true,
+          opacity: 0.85,
+        })
+      );
+      hvSightLiq.position.set(0, 1.4, hvRadius + 0.12);
+      hvGroup.add(hvSightLiq);
+      sightRef.current = hvSightLiq;
+
+      const hvLiq = new THREE.Mesh(
+        new THREE.CylinderGeometry(hvRadius * 0.92, hvRadius * 0.92, 1, 24),
+        new THREE.MeshStandardMaterial({
+          color: 0x10b981,
+          emissive: 0x059669,
+          emissiveIntensity: 0.35,
+          transparent: true,
+          opacity: 0.8,
+          roughness: 0.14,
+        })
+      );
+      hvLiq.position.set(0, 1.5, 0);
+      hvGroup.add(hvLiq);
+      liquidRef.current = hvLiq;
+
+      makeInteractive(hvGroup, {
+        id,
+        type: 'vessel',
+        name: `Holding Vessel ${id} (1500L)`,
+        desc,
+      });
+      scene.add(hvGroup);
+    };
+
+    buildHoldingTank(
+      'HV01',
+      -4.0,
+      'Sterile Product Holding Vessel with 0.5 Bar Nitrogen Blanket for Filling Line',
+      liquidHv01MeshRef,
+      sightLiquidHv01Ref
+    );
+    buildHoldingTank(
+      'HV02',
+      4.0,
+      'Secondary Sterile Product Holding Vessel with Nitrogen Overpressure',
+      liquidHv02MeshRef,
+      sightLiquidHv02Ref
+    );
+
+    // ========================================================================
+    // CENTRIFUGAL PUMPS CFP01 & CFP02
+    // ========================================================================
+    const buildPump = (
+      id: 'CFP01' | 'CFP02',
+      name: string,
+      desc: string,
+      pos: THREE.Vector3,
+      rotorRef: React.MutableRefObject<THREE.Mesh | null>
+    ) => {
+      const pGroup = new THREE.Group();
+      pGroup.position.copy(pos);
+
+      pGroup.add(new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.25, 0.95), darkAlloyMaterial));
+      const volute = new THREE.Mesh(new THREE.CylinderGeometry(0.48, 0.48, 0.42, 20), pumpCasingMaterial);
+      volute.rotation.z = Math.PI / 2;
+      volute.position.set(-0.28, 0.45, 0);
+      pGroup.add(volute);
+
+      const motor = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.36, 0.78, 16), blueMotorMaterial);
+      motor.rotation.z = Math.PI / 2;
+      motor.position.set(0.35, 0.45, 0);
+      pGroup.add(motor);
+
+      const rotor = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.75, 0.15), polishedMirrorSteel);
+      rotor.position.set(-0.54, 0.45, 0);
+      pGroup.add(rotor);
+      rotorRef.current = rotor;
+
+      makeInteractive(pGroup, { id, type: 'pump', name, desc });
+      scene.add(pGroup);
+    };
+
+    buildPump(
+      'CFP01',
+      'Centrifugal Transfer Pump CFP01',
+      'Sanitary Filtration Feed Pump (0-2800 RPM VFD Controlled)',
+      new THREE.Vector3(-2.2, 0.3, -1.0),
+      pumpCfp01RotorRef
+    );
+    buildPump(
+      'CFP02',
+      'Filling Line Feed Pump CFP02',
+      'Product Discharge Pump from Sterile Holding Tanks to Packaging Line',
+      new THREE.Vector3(11.5, 0.3, -2.0),
+      pumpCfp02RotorRef
+    );
+
+    // ========================================================================
+    // SANITARY VALVES
+    // ========================================================================
+    const createValve3D = (id: string, name: string, pos: THREE.Vector3) => {
       const vGroup = new THREE.Group();
       vGroup.position.copy(pos);
 
-      // Valve sanitary body (Tri-clamp valve block)
       const vBody = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.45, 16), polishedMirrorSteel);
-      if (rotationAxis === 'x') vBody.rotation.z = Math.PI / 2;
-      if (rotationAxis === 'z') vBody.rotation.x = Math.PI / 2;
       vGroup.add(vBody);
 
-      // Pneumatic actuator bonnet/dome
-      const vDome = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.24, 0.5, 16), darkAlloyMaterial);
+      const vDome = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.22, 0.48, 16), darkAlloyMaterial);
       vDome.position.y = 0.45;
       vGroup.add(vDome);
 
-      // Indicator status LED ring (lights up GREEN when open, RED/GRAY when closed)
       const indicatorMat = new THREE.MeshStandardMaterial({
         color: 0x64748b,
         emissive: 0x000000,
@@ -699,84 +766,236 @@ export const Plant3DView: React.FC = () => {
         desc: 'Sanitary Pneumatic Diaphragm Valve with Position Feedback',
       });
 
-      valvesVisualsRef.current.set(id, { ring: vRing });
+      valvesVisualsRef.current.set(id, { ring: vRing, bonnet: vDome, baseY: 0.45 });
       scene.add(vGroup);
-      return vGroup;
     };
 
-    // Major FDS Valves positioned along pipe routes:
-    createValve3D('PV10', 'WFI Pure Water Feed Valve', new THREE.Vector3(-6, 7.8, 1.2));
-    createValve3D('PV01', 'Sterile Air / N2 Inerting Valve', new THREE.Vector3(-4.8, 7.8, -1.0));
-    createValve3D('PV14', 'Direct Pure Steam Injection Valve', new THREE.Vector3(-7.2, 7.8, -1.0));
-    createValve3D('PV19', 'Jacket Steam Modulation Valve', new THREE.Vector3(-8.6, 2.5, 0));
-    createValve3D('PV05', 'MV01 Bottom Tank Drain Valve', new THREE.Vector3(-6, 0.4, 0.8));
-    createValve3D('PV25', 'Makeup Addition Transfer Valve', new THREE.Vector3(-9.5, 1.4, 0));
-    createValve3D('PV03', 'MV01 Product Outlet to Pump', new THREE.Vector3(-4.0, 0.8, -0.8));
-    createValve3D('PV30', 'Filter Housing 1 Inlet Valve', new THREE.Vector3(-0.4, 1.6, -0.8));
-    createValve3D('PV31', 'Filter Housing 2 Inlet Valve', new THREE.Vector3(1.6, 1.6, -0.8));
-    createValve3D('PV40', 'Holding Vessel HV01 Inlet Valve', new THREE.Vector3(4.8, 2.4, -3.0));
-    createValve3D('PV41', 'Holding Vessel HV02 Inlet Valve', new THREE.Vector3(4.8, 2.4, 3.0));
-    createValve3D('PV50', 'HV01 Transfer to Filling Line', new THREE.Vector3(9.5, 0.8, -3.2));
+    createValve3D('PV10', 'MV01 WFI Water Supply', new THREE.Vector3(-6, 7.6, 1.4));
+    createValve3D('PV24', 'MV02 WFI Water Supply', new THREE.Vector3(-13, 5.5, 1.2));
+    createValve3D('PV01', 'Sterile N2 / Air Inlet', new THREE.Vector3(-4.8, 7.6, -1.2));
+    createValve3D('PV14', 'Direct Pure Steam SIP Valve', new THREE.Vector3(-7.2, 7.6, -1.2));
+    createValve3D('PV19', 'Jacket Heating Steam Valve', new THREE.Vector3(-8.7, 2.5, 0));
+    createValve3D('PV35', 'Filter Skid Steam SIP Valve', new THREE.Vector3(-1.8, 4.7, -0.8));
+    createValve3D('PV05', 'MV01 Bottom Drain Valve', new THREE.Vector3(-6, 0.5, 2.2));
+    createValve3D('PV25', 'MV02 to MV01 Makeup Transfer', new THREE.Vector3(-9.7, 1.4, 0));
+    createValve3D('PV03', 'MV01 Product Outlet to CFP01', new THREE.Vector3(-4.0, 0.7, -0.8));
+    createValve3D('PV18', 'CIP Recirculation Return', new THREE.Vector3(-3.2, 4.5, -1.5));
+    createValve3D('PV30', 'Filter-1 (F01) Inlet Valve', new THREE.Vector3(-0.9, 1.5, -0.8));
+    createValve3D('PV31', 'Filter-2 (F02) Inlet Valve', new THREE.Vector3(0.6, 2.2, -0.8));
+    createValve3D('PV40', 'HV01 Feed Inlet Valve', new THREE.Vector3(4.2, 2.4, -2.5));
+    createValve3D('PV41', 'HV02 Feed Inlet Valve', new THREE.Vector3(4.2, 2.4, 2.2));
+    createValve3D('PV50', 'HV01 Outlet to CFP02', new THREE.Vector3(9.4, 0.7, -3.0));
+    createValve3D('PV51', 'HV02 Outlet to CFP02', new THREE.Vector3(9.4, 0.7, 1.0));
+    createValve3D('PV52', 'Filling Line Supply Isolation', new THREE.Vector3(14.0, 0.7, -2.0));
 
     // ========================================================================
-    // SANITARY PIPE RUNS
+    // SEGMENTED PIPE NETWORK WITH ANIMATED LIQUID/STEAM CORES & BEADS
     // ========================================================================
-    const createPipeRun = (start: THREE.Vector3, end: THREE.Vector3) => {
+    const beadGeo = new THREE.SphereGeometry(0.11, 10, 10);
+
+    const createFlowPipe = (
+      start: THREE.Vector3,
+      end: THREE.Vector3,
+      colorHex: number,
+      checkActive: FlowPipeVisual['checkActive'],
+      beadCount = 4
+    ) => {
       const distance = start.distanceTo(end);
-      const pipeGeo = new THREE.CylinderGeometry(0.1, 0.1, distance, 16);
-      const pipeMesh = new THREE.Mesh(pipeGeo, pipeMaterial);
-
       const midPoint = new THREE.Vector3().addVectors(start, end).multiplyScalar(0.5);
-      pipeMesh.position.copy(midPoint);
-
       const direction = new THREE.Vector3().subVectors(end, start).normalize();
-      const orientation = new THREE.Vector3(0, 1, 0);
-      const quaternion = new THREE.Quaternion().setFromUnitVectors(orientation, direction);
-      pipeMesh.quaternion.copy(quaternion);
+      const quaternion = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), direction);
 
-      pipeMesh.castShadow = true;
-      scene.add(pipeMesh);
-      return pipeMesh;
+      // Outer translucent sight-pipe shell
+      const outerPipe = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.14, 0.14, distance, 14),
+        pipeShellMaterial
+      );
+      outerPipe.position.copy(midPoint);
+      outerPipe.quaternion.copy(quaternion);
+      scene.add(outerPipe);
+
+      // Inner colored fluid core
+      const coreMat = new THREE.MeshStandardMaterial({
+        color: colorHex,
+        emissive: colorHex,
+        emissiveIntensity: 0.75,
+        transparent: true,
+        opacity: 0.85,
+      });
+      const coreMesh = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.075, 0.075, distance, 12),
+        coreMat
+      );
+      coreMesh.position.copy(midPoint);
+      coreMesh.quaternion.copy(quaternion);
+      coreMesh.visible = false;
+      scene.add(coreMesh);
+
+      // Moving flow direction beads along exact pipe vector
+      const beads: THREE.Mesh[] = [];
+      const beadMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+      for (let i = 0; i < beadCount; i++) {
+        const b = new THREE.Mesh(beadGeo, beadMat);
+        b.visible = false;
+        scene.add(b);
+        beads.push(b);
+      }
+
+      flowPipesRef.current.push({
+        checkActive,
+        coreMesh,
+        beads,
+        start: start.clone(),
+        end: end.clone(),
+        phaseOffset: Math.random(),
+      });
     };
 
-    // MV02 to MV01 transfer line
-    createPipeRun(new THREE.Vector3(-11.5, 1.4, 0), new THREE.Vector3(-7.5, 1.4, 0));
-    // MV01 Bottom to Pump CFP01
-    createPipeRun(new THREE.Vector3(-6, 0.6, 0), new THREE.Vector3(-2.8, 0.6, -1.0));
-    // Pump CFP01 to Filter Skid
-    createPipeRun(new THREE.Vector3(-1.6, 0.6, -1.0), new THREE.Vector3(-0.4, 1.6, -0.8));
-    // Filter Skid to HV01
-    createPipeRun(new THREE.Vector3(1.6, 2.0, -0.8), new THREE.Vector3(5.6, 2.4, -3.5));
-    // Filter Skid to HV02
-    createPipeRun(new THREE.Vector3(1.6, 2.0, -0.8), new THREE.Vector3(5.6, 2.4, 3.5));
-    // HV01 to CFP02 pump
-    createPipeRun(new THREE.Vector3(7.5, 0.6, -3.5), new THREE.Vector3(11.0, 0.6, -2.0));
+    // WFI Supply Paths
+    createFlowPipe(
+      new THREE.Vector3(-15.5, 8.2, 1.4),
+      new THREE.Vector3(-6, 7.6, 1.4),
+      0x06b6d4,
+      (p) => p.flows.wfiToMv01 > 0
+    );
+    createFlowPipe(
+      new THREE.Vector3(-6, 7.6, 1.4),
+      new THREE.Vector3(-6, 6.7, 1.4),
+      0x06b6d4,
+      (p) => p.flows.wfiToMv01 > 0,
+      2
+    );
+    createFlowPipe(
+      new THREE.Vector3(-15.5, 8.2, 1.2),
+      new THREE.Vector3(-13, 4.7, 1.2),
+      0x06b6d4,
+      (p) => p.flows.wfiToMv02 > 0
+    );
 
-    // Dynamic Flow Stream Particles (Animated along active transfer lines)
-    const particleCount = 120;
-    const particleGeo = new THREE.BufferGeometry();
-    const particlePositions = new Float32Array(particleCount * 3);
+    // Pure Steam SIP & Jacket Paths
+    createFlowPipe(
+      new THREE.Vector3(-15.5, 8.2, -1.2),
+      new THREE.Vector3(-7.2, 6.7, -1.2),
+      0xfb923c,
+      (p) => p.flows.steamToMv01
+    );
+    createFlowPipe(
+      new THREE.Vector3(-10.5, 2.5, 0),
+      new THREE.Vector3(-8.4, 2.5, 0),
+      0xfb923c,
+      (p) => p.flows.jacketSteamMv01,
+      2
+    );
+    createFlowPipe(
+      new THREE.Vector3(-7.2, 7.6, -1.2),
+      new THREE.Vector3(-0.4, 4.1, -0.8),
+      0xfb923c,
+      (p) => p.flows.steamToFilters
+    );
 
-    for (let i = 0; i < particleCount; i++) {
-      particlePositions[i * 3 + 0] = -6 + (i / particleCount) * 14;
-      particlePositions[i * 3 + 1] = 1.0 + Math.sin(i * 0.3) * 0.05;
-      particlePositions[i * 3 + 2] = -0.8 + (Math.random() - 0.5) * 0.1;
-    }
-    particleGeo.setAttribute('position', new THREE.BufferAttribute(particlePositions, 3));
+    // Sterile N2 Blanket Path
+    createFlowPipe(
+      new THREE.Vector3(-15.5, 8.2, -2.4),
+      new THREE.Vector3(-4.8, 6.8, -1.2),
+      0x38bdf8,
+      (p) => p.flows.nitrogenToMv01
+    );
 
-    const particleMat = new THREE.PointsMaterial({
-      color: 0x38bdf8,
-      size: 0.22,
-      transparent: true,
-      opacity: 0.85,
-      blending: THREE.AdditiveBlending,
-    });
-    const flowPoints = new THREE.Points(particleGeo, particleMat);
-    scene.add(flowPoints);
-    flowParticlesRef.current = flowPoints;
+    // MV02 -> MV01 Makeup Transfer
+    createFlowPipe(
+      new THREE.Vector3(-11.6, 1.4, 0),
+      new THREE.Vector3(-8.3, 1.4, 0),
+      0x10b981,
+      (p) => p.flows.mv02ToMv01 > 0
+    );
+
+    // MV01 Bottom Drain
+    createFlowPipe(
+      new THREE.Vector3(-6, 0.5, 0.8),
+      new THREE.Vector3(-6, 0.5, 4.2),
+      0x94a3b8,
+      (p) => p.flows.mv01Drain > 0
+    );
+
+    // MV01 -> PV03 -> CFP01
+    createFlowPipe(
+      new THREE.Vector3(-6, 0.6, 0),
+      new THREE.Vector3(-2.7, 0.6, -1.0),
+      0x10b981,
+      (p) => p.flows.mv01ToPump > 0
+    );
+
+    // CIP Recirculation CFP01 -> PV18 -> MV01
+    createFlowPipe(
+      new THREE.Vector3(-2.2, 1.0, -1.0),
+      new THREE.Vector3(-4.8, 6.4, -1.4),
+      0xc084fc,
+      (p) => p.flows.cipRecirculation > 0,
+      5
+    );
+
+    // CFP01 -> PV30 -> Filter-1 (F01)
+    createFlowPipe(
+      new THREE.Vector3(-1.6, 0.6, -1.0),
+      new THREE.Vector3(-0.4, 1.6, -0.8),
+      0x10b981,
+      (p) => p.flows.throughFilter1 > 0,
+      3
+    );
+
+    // Filter-1 -> PV31 -> Filter-2 (F02)
+    createFlowPipe(
+      new THREE.Vector3(-0.4, 2.2, -0.8),
+      new THREE.Vector3(1.6, 2.2, -0.8),
+      0x10b981,
+      (p) => p.flows.throughFilter2 > 0,
+      3
+    );
+
+    // Filter-2 -> PV40 -> HV01
+    createFlowPipe(
+      new THREE.Vector3(1.6, 2.0, -0.8),
+      new THREE.Vector3(5.8, 2.4, -3.5),
+      0x10b981,
+      (p) => p.flows.filterToHv01 > 0,
+      5
+    );
+
+    // Filter-2 -> PV41 -> HV02
+    createFlowPipe(
+      new THREE.Vector3(1.6, 2.0, -0.8),
+      new THREE.Vector3(5.8, 2.4, 3.5),
+      0x10b981,
+      (p) => p.flows.filterToHv02 > 0,
+      5
+    );
+
+    // HV01 -> PV50 -> CFP02
+    createFlowPipe(
+      new THREE.Vector3(7.5, 0.6, -3.5),
+      new THREE.Vector3(11.0, 0.6, -2.0),
+      0x10b981,
+      (p) => p.flows.hv01ToPump > 0
+    );
+
+    // HV02 -> PV51 -> CFP02
+    createFlowPipe(
+      new THREE.Vector3(7.5, 0.6, 3.5),
+      new THREE.Vector3(11.0, 0.6, -2.0),
+      0x10b981,
+      (p) => p.flows.hv02ToPump > 0
+    );
+
+    // CFP02 -> PV52 -> Filling Line
+    createFlowPipe(
+      new THREE.Vector3(12.2, 0.6, -2.0),
+      new THREE.Vector3(16.5, 0.6, -2.0),
+      0x34d399,
+      (p) => p.flows.toFillingLine > 0
+    );
 
     // ========================================================================
-    // CURSOR INTERACTION: RAYCASTING & HOVER
+    // RAYCASTING, HOVER & CLICK INTERACTIONS
     // ========================================================================
     const raycaster = new THREE.Raycaster();
     const mouse = new THREE.Vector2();
@@ -799,7 +1018,6 @@ export const Plant3DView: React.FC = () => {
           const meta = hitObj.equipmentMeta;
           renderer.domElement.style.cursor = 'pointer';
 
-          // Get latest live state from Zustand store
           const currentPlant = useScadaStore.getState().plant;
           let statusText = 'Normal';
           let stateColor = '#38bdf8';
@@ -807,8 +1025,14 @@ export const Plant3DView: React.FC = () => {
           if (meta.type === 'vessel') {
             const v = (currentPlant.vessels as any)[meta.id];
             if (v) {
-              statusText = `${v.level.toFixed(0)} L (${v.levelPercent.toFixed(0)}%) | ${v.temperature.toFixed(1)}°C | ${v.pressure.toFixed(2)} Bar`;
+              statusText = `${v.level.toFixed(0)} L (${v.levelPercent.toFixed(0)}%) | ${v.temperature.toFixed(1)}°C | ${v.isSterilized ? 'STERILE' : 'UNSTERILE'}`;
               stateColor = v.level > 0 ? '#38bdf8' : '#94a3b8';
+            }
+          } else if (meta.type === 'filter') {
+            const f = (currentPlant.filters as any)[meta.id];
+            if (f) {
+              statusText = `${f.flowRateLPerSec.toFixed(1)} L/s | ΔP ${f.differentialPressure.toFixed(2)} Bar | ${f.isSterilized ? 'STERILE' : 'UNSTERILE'}`;
+              stateColor = f.isFlowing ? '#10b981' : f.isSterilized ? '#34d399' : '#38bdf8';
             }
           } else if (meta.type === 'valve') {
             const val = currentPlant.valves[meta.id];
@@ -841,11 +1065,9 @@ export const Plant3DView: React.FC = () => {
             y: e.clientY,
           });
 
-          // Apply subtle hover highlight
           if (intersects[0].object instanceof THREE.Mesh) {
             const mesh = intersects[0].object as THREE.Mesh;
             if (hoveredMeshRef.current !== mesh) {
-              // Revert previous
               if (hoveredMeshRef.current && originalMaterialRef.current) {
                 hoveredMeshRef.current.material = originalMaterialRef.current;
               }
@@ -855,7 +1077,7 @@ export const Plant3DView: React.FC = () => {
               const highlightMat = (mesh.material as THREE.Material).clone() as any;
               if (highlightMat.emissive) {
                 highlightMat.emissive.setHex(0x0284c7);
-                highlightMat.emissiveIntensity = 0.45;
+                highlightMat.emissiveIntensity = 0.4;
               }
               mesh.material = highlightMat;
             }
@@ -864,7 +1086,6 @@ export const Plant3DView: React.FC = () => {
         }
       }
 
-      // No interactive item hovered
       if (hoveredMeshRef.current && originalMaterialRef.current) {
         hoveredMeshRef.current.material = originalMaterialRef.current;
         hoveredMeshRef.current = null;
@@ -874,11 +1095,7 @@ export const Plant3DView: React.FC = () => {
       setHoveredItem(null);
     };
 
-    // ========================================================================
-    // CURSOR CLICK & OPERATION: SELECT EQUIPMENT / TOGGLE IN MANUAL MODE
-    // ========================================================================
     const onPointerDown = (e: MouseEvent) => {
-      // Ignore right clicks or pan gestures
       if (e.button !== 0) return;
 
       const rect = renderer.domElement.getBoundingClientRect();
@@ -900,14 +1117,13 @@ export const Plant3DView: React.FC = () => {
 
           const currentStore = useScadaStore.getState();
 
-          // Direct Cursor Toggle for Valves in Manual Mode
-          if (meta.type === 'valve' && currentStore.plant.mode === 'manual') {
+          if (meta.type === 'valve' && currentStore.plant.mode === 'manual' && !e.shiftKey) {
             const currentValve = currentStore.plant.valves[meta.id];
             const isCurrentlyOpen = currentValve?.actualState === 'open';
             setValve(meta.id, !isCurrentlyOpen);
+            return;
           }
 
-          // Open the rich Diagnostic Faceplate Modal
           setSelected({ type: meta.type, id: meta.id });
 
           if (meta.type === 'vessel') {
@@ -917,7 +1133,6 @@ export const Plant3DView: React.FC = () => {
       }
     };
 
-    // Double-Click: Smooth Focus Camera on Equipment
     const onDoubleClick = (e: MouseEvent) => {
       const rect = renderer.domElement.getBoundingClientRect();
       mouse.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
@@ -937,7 +1152,6 @@ export const Plant3DView: React.FC = () => {
     renderer.domElement.addEventListener('pointerdown', onPointerDown);
     renderer.domElement.addEventListener('dblclick', onDoubleClick);
 
-    // Window Resize Handler
     const handleResize = () => {
       if (!container) return;
       width = container.clientWidth;
@@ -946,129 +1160,165 @@ export const Plant3DView: React.FC = () => {
       camera.updateProjectionMatrix();
       renderer.setSize(width, height);
     };
-
     window.addEventListener('resize', handleResize);
 
     // ========================================================================
-    // MAIN THREE.JS ANIMATION & REAL-TIME STATE SYNC LOOP
+    // REAL-TIME ANIMATION LOOP
     // ========================================================================
     let animationId: number;
-    let clock = new THREE.Clock();
+    let totalTime = 0;
+    const clock = new THREE.Clock();
 
     const animate = () => {
       animationId = requestAnimationFrame(animate);
       const dt = clock.getDelta();
+      totalTime += dt;
 
-      // Read real-time reactive plant state on EVERY frame (avoids stale closures)
       const plant = useScadaStore.getState().plant;
 
-      // 1. Rotate Agitator MM01
-      if (agitatorMv01Ref.current && plant.mixers.MM01?.state === 'running') {
-        const rpm = plant.mixers.MM01.speedActual || 120;
-        agitatorMv01Ref.current.rotation.y += (rpm / 60) * Math.PI * 2 * dt;
+      // 1. Agitator Motors
+      if (agitatorMv01Ref.current && plant.mixers.MM01?.speedActual > 1) {
+        agitatorMv01Ref.current.rotation.y += (plant.mixers.MM01.speedActual / 60) * Math.PI * 2 * dt;
+      }
+      if (agitatorMv02Ref.current && plant.mixers.MM02?.speedActual > 1) {
+        agitatorMv02Ref.current.rotation.y += (plant.mixers.MM02.speedActual / 60) * Math.PI * 2 * dt;
       }
 
-      // 2. Rotate Agitator MM02
-      if (agitatorMv02Ref.current && plant.mixers.MM02?.state === 'running') {
-        const rpm = plant.mixers.MM02.speedActual || 150;
-        agitatorMv02Ref.current.rotation.y += (rpm / 60) * Math.PI * 2 * dt;
+      // 2. Pump Rotors
+      if (pumpCfp01RotorRef.current && plant.pumps.CFP01?.speedActual > 10) {
+        pumpCfp01RotorRef.current.rotation.x += (plant.pumps.CFP01.speedActual / 100) * dt;
+      }
+      if (pumpCfp02RotorRef.current && plant.pumps.CFP02?.speedActual > 10) {
+        pumpCfp02RotorRef.current.rotation.x += (plant.pumps.CFP02.speedActual / 100) * dt;
       }
 
-      // 3. Rotate Pump Rotors CFP01 & CFP02
-      if (pumpCfp01RotorRef.current && plant.pumps.CFP01?.state === 'running') {
-        pumpCfp01RotorRef.current.rotation.x += 18 * dt;
-      }
-      if (pumpCfp02RotorRef.current && plant.pumps.CFP02?.state === 'running') {
-        pumpCfp02RotorRef.current.rotation.x += 18 * dt;
-      }
+      // 3. Vessel Liquid Levels + Sight Glasses
+      const updateLiquidTank = (
+        mesh: THREE.Mesh | null,
+        sightMesh: THREE.Mesh | null,
+        level: number,
+        pct: number,
+        baseY: number,
+        maxH: number,
+        sightBaseY = baseY,
+        sightMaxH = maxH
+      ) => {
+        const hasLiq = level > 0.5;
+        if (mesh) {
+          mesh.visible = hasLiq;
+          if (hasLiq) {
+            const h = Math.max(0.05, (pct / 100) * maxH);
+            mesh.scale.set(1, h, 1);
+            mesh.position.y = baseY + h / 2;
+          }
+        }
+        if (sightMesh) {
+          sightMesh.visible = hasLiq;
+          if (hasLiq) {
+            const h = Math.max(0.05, (pct / 100) * sightMaxH);
+            sightMesh.scale.set(1, h, 1);
+            sightMesh.position.y = sightBaseY + h / 2;
+          }
+        }
+      };
 
-      // 4. Update Liquid Levels & Colors for All Vessels
-      // MV01
+      updateLiquidTank(liquidMv01MeshRef.current, sightLiquidMv01Ref.current, plant.vessels.MV01.level, plant.vessels.MV01.levelPercent, 1.2, 5.4, 1.6, 4.7);
       if (liquidMv01MeshRef.current) {
-        const frac1 = Math.max(0.01, plant.vessels.MV01.levelPercent / 100);
-        const maxHeight1 = 5.2;
-        liquidMv01MeshRef.current.scale.set(1, frac1 * maxHeight1, 1);
-        liquidMv01MeshRef.current.position.y = 1.2 + (frac1 * maxHeight1) / 2;
-
-        // Dynamic fluid color: Pure steam (SIP) = cyan/white, Heated Batch = Amber, WFI = Azure Blue
         const mat = liquidMv01MeshRef.current.material as THREE.MeshStandardMaterial;
         if (plant.vessels.MV01.temperature >= 100) {
-          mat.color.setHex(0xa5f3fc); // Steam glow
-          mat.opacity = 0.55;
+          mat.color.setHex(0xa5f3fc);
+          mat.emissive.setHex(0xfb923c);
+          mat.opacity = 0.6;
         } else if (plant.vessels.MV01.level > 1000 && plant.vessels.MV01.temperature >= 40) {
-          mat.color.setHex(0xd97706); // Golden formulation
-          mat.opacity = 0.82;
+          mat.color.setHex(0xf59e0b);
+          mat.emissive.setHex(0xd97706);
+          mat.opacity = 0.85;
         } else {
-          mat.color.setHex(0x0284c7); // Pure WFI
-          mat.opacity = 0.75;
+          mat.color.setHex(0x0ea5e9);
+          mat.emissive.setHex(0x0369a1);
+          mat.opacity = 0.8;
         }
       }
 
-      // MV02
-      if (liquidMv02MeshRef.current) {
-        const frac2 = Math.max(0.01, plant.vessels.MV02.levelPercent / 100);
-        const maxHeight2 = 3.2;
-        liquidMv02MeshRef.current.scale.set(1, frac2 * maxHeight2, 1);
-        liquidMv02MeshRef.current.position.y = 0.9 + (frac2 * maxHeight2) / 2;
-      }
+      updateLiquidTank(liquidMv02MeshRef.current, null, plant.vessels.MV02.level, plant.vessels.MV02.levelPercent, 0.9, 3.3);
+      updateLiquidTank(liquidHv01MeshRef.current, sightLiquidHv01Ref.current, plant.vessels.HV01.level, plant.vessels.HV01.levelPercent, 1.0, 4.4, 1.4, 3.7);
+      updateLiquidTank(liquidHv02MeshRef.current, sightLiquidHv02Ref.current, plant.vessels.HV02.level, plant.vessels.HV02.levelPercent, 1.0, 4.4, 1.4, 3.7);
 
-      // HV01
-      if (liquidHv01MeshRef.current) {
-        const fracH1 = Math.max(0.01, plant.vessels.HV01.levelPercent / 100);
-        const maxH = 4.2;
-        liquidHv01MeshRef.current.scale.set(1, fracH1 * maxH, 1);
-        liquidHv01MeshRef.current.position.y = 1.0 + (fracH1 * maxH) / 2;
-      }
+      // 4. Filter Visuals (Fluid flow, SIP steam & Sterile Collar)
+      const updateFilterVis = (
+        fluidMesh: THREE.Mesh | null,
+        collarMesh: THREE.Mesh | null,
+        fState: typeof plant.filters.F01,
+        isFlow: boolean,
+        isSteam: boolean
+      ) => {
+        if (fluidMesh) {
+          fluidMesh.visible = isFlow || isSteam;
+          const mat = fluidMesh.material as THREE.MeshStandardMaterial;
+          if (isSteam) {
+            mat.color.setHex(0xfb923c);
+            mat.emissive.setHex(0xea580c);
+            mat.opacity = 0.55 + Math.sin(totalTime * 6) * 0.1;
+          } else if (isFlow) {
+            mat.color.setHex(0x10b981);
+            mat.emissive.setHex(0x059669);
+            mat.opacity = 0.6 + Math.sin(totalTime * 8) * 0.12;
+          }
+        }
+        if (collarMesh) {
+          const mat = collarMesh.material as THREE.MeshStandardMaterial;
+          if (fState.isSterilized) {
+            mat.color.setHex(0x10b981);
+            mat.emissive.setHex(0x059669);
+            mat.emissiveIntensity = 0.75;
+          } else {
+            mat.color.setHex(0x475569);
+            mat.emissive.setHex(0x000000);
+            mat.emissiveIntensity = 0;
+          }
+        }
+      };
 
-      // HV02
-      if (liquidHv02MeshRef.current) {
-        const fracH2 = Math.max(0.01, plant.vessels.HV02.levelPercent / 100);
-        const maxH = 4.2;
-        liquidHv02MeshRef.current.scale.set(1, fracH2 * maxH, 1);
-        liquidHv02MeshRef.current.position.y = 1.0 + (fracH2 * maxH) / 2;
-      }
+      updateFilterVis(filterF01FluidRef.current, filterF01CollarRef.current, plant.filters.F01, plant.flows.throughFilter1 > 0, plant.flows.steamToFilters);
+      updateFilterVis(filterF02FluidRef.current, filterF02CollarRef.current, plant.filters.F02, plant.flows.throughFilter2 > 0, plant.flows.steamToFilters);
 
-      // 5. Update All Valve Status Rings & Emissive Glow
+      // 5. Valves Ring + Actuator Stem Height
       valvesVisualsRef.current.forEach((vis, vid) => {
-        const vState = plant.valves[vid];
-        const isOpen = vState?.actualState === 'open';
+        const isOpen = plant.valves[vid]?.actualState === 'open';
         const ringMat = vis.ring.material as THREE.MeshStandardMaterial;
 
         if (isOpen) {
           ringMat.color.setHex(0x10b981);
           ringMat.emissive.setHex(0x059669);
-          ringMat.emissiveIntensity = 0.7;
+          ringMat.emissiveIntensity = 0.85;
+          vis.bonnet.position.y = vis.baseY + 0.14;
+          vis.ring.position.y = vis.baseY + 0.14;
         } else {
           ringMat.color.setHex(0x64748b);
           ringMat.emissive.setHex(0x000000);
           ringMat.emissiveIntensity = 0;
+          vis.bonnet.position.y = vis.baseY;
+          vis.ring.position.y = vis.baseY;
         }
       });
 
-      // 6. Flow Particle Stream Animation
-      if (flowParticlesRef.current) {
-        const isTransferActive =
-          plant.pumps.CFP01?.state === 'running' ||
-          plant.valves.PV10?.actualState === 'open' ||
-          plant.valves.PV25?.actualState === 'open';
-
-        flowParticlesRef.current.visible = isTransferActive;
-        if (isTransferActive) {
-          const positions = flowParticlesRef.current.geometry.attributes.position.array as Float32Array;
-          for (let i = 0; i < particleCount; i++) {
-            positions[i * 3 + 0] += 5.0 * dt;
-            if (positions[i * 3 + 0] > 8.0) {
-              positions[i * 3 + 0] = -6.0;
-            }
+      // 6. Per-Segment Animated Flow Cores & Moving Direction Beads
+      flowPipesRef.current.forEach((fp) => {
+        const active = fp.checkActive(plant);
+        fp.coreMesh.visible = active;
+        fp.beads.forEach((bead, idx) => {
+          bead.visible = active;
+          if (active) {
+            const t = ((totalTime * 0.65 + fp.phaseOffset + idx / fp.beads.length) % 1 + 1) % 1;
+            bead.position.lerpVectors(fp.start, fp.end, t);
           }
-          flowParticlesRef.current.geometry.attributes.position.needsUpdate = true;
-        }
-      }
+        });
+      });
 
-      // 7. Smooth Animated Camera Transitions (Lerp interpolation)
+      // 7. Smooth Camera Transitions
       if (targetCamPosRef.current && targetCamLookRef.current) {
-        camera.position.lerp(targetCamPosRef.current, 0.05);
-        controls.target.lerp(targetCamLookRef.current, 0.05);
+        camera.position.lerp(targetCamPosRef.current, 0.06);
+        controls.target.lerp(targetCamLookRef.current, 0.06);
 
         if (
           camera.position.distanceTo(targetCamPosRef.current) < 0.1 &&
@@ -1079,12 +1329,10 @@ export const Plant3DView: React.FC = () => {
         }
       }
 
-      // 8. Auto-rotation mode
-      controls.autoRotate = autoRotate;
+      controls.autoRotate = autoRotateRef.current;
       controls.autoRotateSpeed = 1.0;
       controls.update();
 
-      // 9. Project 3D Vessel Coordinates to 2D Screen Space for Billboards
       const projectCoords = (worldPos: THREE.Vector3) => {
         const p = worldPos.clone().project(camera);
         const isBehind = p.z > 1;
@@ -1107,7 +1355,6 @@ export const Plant3DView: React.FC = () => {
 
     animate();
 
-    // Cleanup on unmount
     return () => {
       cancelAnimationFrame(animationId);
       window.removeEventListener('resize', handleResize);
@@ -1119,11 +1366,8 @@ export const Plant3DView: React.FC = () => {
       }
       renderer.dispose();
     };
-  }, []);
+  }, [setSelected, setValve]);
 
-  // ==========================================================================
-  // Camera Preset View Director
-  // ==========================================================================
   const setCameraView = (view: 'overview' | 'mv01' | 'mv02' | 'filters' | 'hv' | 'pumps') => {
     scadaAudio.playClick();
     setActiveView(view);
@@ -1140,8 +1384,8 @@ export const Plant3DView: React.FC = () => {
       targetCamLookRef.current = new THREE.Vector3(-13, 3.2, 0);
       setHudVessel('MV02');
     } else if (view === 'filters') {
-      targetCamPosRef.current = new THREE.Vector3(0.6, 6, 9);
-      targetCamLookRef.current = new THREE.Vector3(0.6, 2.8, -0.8);
+      targetCamPosRef.current = new THREE.Vector3(0.6, 5.5, 8.5);
+      targetCamLookRef.current = new THREE.Vector3(0.6, 2.5, -0.8);
     } else if (view === 'hv') {
       targetCamPosRef.current = new THREE.Vector3(7.5, 9, 14);
       targetCamLookRef.current = new THREE.Vector3(7.5, 4.2, 0);
@@ -1152,7 +1396,6 @@ export const Plant3DView: React.FC = () => {
     }
   };
 
-  // Quick zoom controls
   const handleZoom = (direction: 'in' | 'out') => {
     if (!cameraRef.current) return;
     scadaAudio.playClick();
@@ -1160,7 +1403,6 @@ export const Plant3DView: React.FC = () => {
     cameraRef.current.position.multiplyScalar(factor);
   };
 
-  // Get active vessel telemetry
   const plant = useScadaStore((s) => s.plant);
   const activeVessel = plant.vessels[hudVessel] || plant.vessels.MV01;
 
@@ -1174,10 +1416,9 @@ export const Plant3DView: React.FC = () => {
         background: '#060911',
       }}
     >
-      {/* 3D WebGL Canvas Mount */}
       <div ref={mountRef} style={{ width: '100%', height: '100%' }} />
 
-      {/* Floating 3D Equipment Badges (Overlaid directly in world space) */}
+      {/* Floating 3D Vessel Badges */}
       {billboardPositions.MV01.visible && (
         <div
           onClick={() => {
@@ -1194,13 +1435,12 @@ export const Plant3DView: React.FC = () => {
             cursor: 'pointer',
             padding: '4px 10px',
             background: 'rgba(15, 23, 42, 0.88)',
-            border: '1px solid #38bdf8',
+            border: `1px solid ${plant.vessels.MV01.isSterilized ? '#10b981' : '#38bdf8'}`,
             borderRadius: '6px',
             backdropFilter: 'blur(6px)',
             display: 'flex',
             flexDirection: 'column',
             gap: '2px',
-            boxShadow: '0 0 12px rgba(56, 189, 248, 0.35)',
             zIndex: 10,
           }}
         >
@@ -1208,6 +1448,11 @@ export const Plant3DView: React.FC = () => {
             <span style={{ fontFamily: 'var(--font-hmi)', fontWeight: 700, fontSize: '11px', color: '#fff' }}>
               MV01 (3000L)
             </span>
+            {plant.vessels.MV01.isSterilized && (
+              <span style={{ fontSize: '9px', color: '#6ee7b7', background: '#064e3b', padding: '0 4px', borderRadius: '3px', fontWeight: 700 }}>
+                STERILE
+              </span>
+            )}
             <span style={{ fontSize: '9px', color: '#10b981', background: '#064e3b', padding: '0 4px', borderRadius: '3px' }}>
               {plant.mixers.MM01.state === 'running' ? `${Math.round(plant.mixers.MM01.speedActual)} RPM` : 'OFF'}
             </span>
@@ -1234,17 +1479,22 @@ export const Plant3DView: React.FC = () => {
             cursor: 'pointer',
             padding: '4px 8px',
             background: 'rgba(15, 23, 42, 0.88)',
-            border: '1px solid #3b82f6',
+            border: `1px solid ${plant.vessels.MV02.isSterilized ? '#10b981' : '#3b82f6'}`,
             borderRadius: '6px',
             backdropFilter: 'blur(6px)',
             zIndex: 10,
           }}
         >
-          <div style={{ fontSize: '11px', fontFamily: 'var(--font-hmi)', fontWeight: 700, color: '#fff' }}>
-            MV02 (Makeup 500L)
+          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '11px', fontFamily: 'var(--font-hmi)', fontWeight: 700, color: '#fff' }}>
+            <span>MV02 (500L)</span>
+            {plant.vessels.MV02.isSterilized && (
+              <span style={{ fontSize: '8px', color: '#6ee7b7', background: '#064e3b', padding: '0 4px', borderRadius: '3px' }}>
+                STERILE
+              </span>
+            )}
           </div>
           <div style={{ fontSize: '10px', fontFamily: 'var(--font-mono)', color: '#60a5fa' }}>
-            {plant.vessels.MV02.level.toFixed(0)} L • {plant.vessels.MV02.temperature.toFixed(1)}°C
+            {plant.vessels.MV02.level.toFixed(0)} L • {plant.mixers.MM02.state === 'running' ? `${Math.round(plant.mixers.MM02.speedActual)} RPM` : 'OFF'}
           </div>
         </div>
       )}
@@ -1271,8 +1521,13 @@ export const Plant3DView: React.FC = () => {
             zIndex: 10,
           }}
         >
-          <div style={{ fontSize: '11px', fontFamily: 'var(--font-hmi)', fontWeight: 700, color: '#fff' }}>
-            HV01 (1500L)
+          <div style={{ display: 'flex', alignItems: 'center', gap: '5px', fontSize: '11px', fontFamily: 'var(--font-hmi)', fontWeight: 700, color: '#fff' }}>
+            <span>HV01 (1500L)</span>
+            {plant.vessels.HV01.isSterilized && (
+              <span style={{ fontSize: '8px', color: '#6ee7b7', background: '#064e3b', padding: '0 4px', borderRadius: '3px' }}>
+                STERILE
+              </span>
+            )}
           </div>
           <div style={{ fontSize: '10px', fontFamily: 'var(--font-mono)', color: '#34d399' }}>
             {plant.vessels.HV01.level.toFixed(0)} L ({plant.vessels.HV01.levelPercent.toFixed(0)}%)
@@ -1302,8 +1557,13 @@ export const Plant3DView: React.FC = () => {
             zIndex: 10,
           }}
         >
-          <div style={{ fontSize: '11px', fontFamily: 'var(--font-hmi)', fontWeight: 700, color: '#fff' }}>
-            HV02 (1500L)
+          <div style={{ display: 'flex', alignItems: 'center', gap: '5px', fontSize: '11px', fontFamily: 'var(--font-hmi)', fontWeight: 700, color: '#fff' }}>
+            <span>HV02 (1500L)</span>
+            {plant.vessels.HV02.isSterilized && (
+              <span style={{ fontSize: '8px', color: '#6ee7b7', background: '#064e3b', padding: '0 4px', borderRadius: '3px' }}>
+                STERILE
+              </span>
+            )}
           </div>
           <div style={{ fontSize: '10px', fontFamily: 'var(--font-mono)', color: '#34d399' }}>
             {plant.vessels.HV02.level.toFixed(0)} L ({plant.vessels.HV02.levelPercent.toFixed(0)}%)
@@ -1311,7 +1571,7 @@ export const Plant3DView: React.FC = () => {
         </div>
       )}
 
-      {/* Dynamic Cursor Tooltip Badge (Follows mouse cursor with tactile feedback) */}
+      {/* Cursor Tooltip */}
       {hoveredItem && (
         <div
           style={{
@@ -1326,7 +1586,7 @@ export const Plant3DView: React.FC = () => {
             padding: '10px 14px',
             boxShadow: '0 8px 24px rgba(0, 0, 0, 0.7)',
             backdropFilter: 'blur(8px)',
-            maxWidth: '300px',
+            maxWidth: '320px',
             display: 'flex',
             flexDirection: 'column',
             gap: '4px',
@@ -1370,7 +1630,7 @@ export const Plant3DView: React.FC = () => {
             <MousePointer size={12} />
             <span>
               {hoveredItem.type === 'valve' && plantMode === 'manual'
-                ? 'CLICK: Toggle Valve (OPEN / CLOSE)'
+                ? 'CLICK: Toggle Valve (OPEN / CLOSE) • Shift+Click: Faceplate'
                 : 'CLICK: Open Diagnostic Faceplate • DBL-CLICK: Zoom'}
             </span>
           </div>
@@ -1389,16 +1649,16 @@ export const Plant3DView: React.FC = () => {
           zIndex: 20,
         }}
       >
-        {/* Title & Mode Banner */}
         <div
           className="scada-card"
           style={{
             padding: '8px 14px',
             display: 'flex',
             alignItems: 'center',
-            gap: '12px',
+            gap: '10px',
             background: 'rgba(14, 19, 29, 0.88)',
             backdropFilter: 'blur(8px)',
+            flexWrap: 'wrap',
           }}
         >
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
@@ -1410,8 +1670,7 @@ export const Plant3DView: React.FC = () => {
 
           <span style={{ color: 'var(--scada-text-dim)' }}>|</span>
 
-          {/* Operating Mode Indicator */}
-          <div
+          <button
             onClick={() => {
               scadaAudio.playClick();
               setMode(plantMode === 'auto' ? 'manual' : 'auto');
@@ -1421,7 +1680,7 @@ export const Plant3DView: React.FC = () => {
               display: 'flex',
               alignItems: 'center',
               gap: '6px',
-              padding: '2px 8px',
+              padding: '3px 8px',
               borderRadius: '4px',
               background: plantMode === 'auto' ? '#064e3b' : '#7c2d12',
               border: `1px solid ${plantMode === 'auto' ? '#10b981' : '#f97316'}`,
@@ -1430,14 +1689,47 @@ export const Plant3DView: React.FC = () => {
               fontWeight: 700,
               color: '#fff',
             }}
-            title="Click to toggle between AUTO and MANUAL mode"
           >
             <Zap size={12} />
             <span>MODE: {plantMode.toUpperCase()}</span>
-          </div>
+          </button>
+
+          <button
+            onClick={() => {
+              scadaAudio.playClick();
+              setSterileMode(!plant.sterileMode);
+            }}
+            style={{
+              cursor: 'pointer',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '5px',
+              padding: '3px 8px',
+              borderRadius: '4px',
+              background: plant.sterileMode ? '#064e3b' : '#1e293b',
+              border: `1px solid ${plant.sterileMode ? '#10b981' : '#475569'}`,
+              fontSize: '11px',
+              fontFamily: 'var(--font-mono)',
+              fontWeight: 700,
+              color: plant.sterileMode ? '#6ee7b7' : '#cbd5e1',
+            }}
+          >
+            <Flame size={12} />
+            <span>STERILE: {plant.sterileMode ? 'ON' : 'OFF'}</span>
+          </button>
+
+          <button
+            onClick={() => {
+              scadaAudio.playClick();
+              activateSterileReady();
+            }}
+            className="scada-btn scada-btn-success"
+            style={{ padding: '3px 8px', fontSize: '11px' }}
+          >
+            <ShieldCheck size={12} /> STERILIZE ALL
+          </button>
         </div>
 
-        {/* Camera Views Preset Director Toolbar */}
         <div
           className="scada-card"
           style={{
@@ -1447,54 +1739,32 @@ export const Plant3DView: React.FC = () => {
             gap: '4px',
             background: 'rgba(14, 19, 29, 0.88)',
             backdropFilter: 'blur(8px)',
+            flexWrap: 'wrap',
           }}
         >
-          <button
-            onClick={() => setCameraView('overview')}
-            className={`scada-btn ${activeView === 'overview' ? 'scada-btn-primary' : ''}`}
-            style={{ fontSize: '11px', padding: '4px 8px' }}
-          >
-            Overview
-          </button>
-          <button
-            onClick={() => setCameraView('mv01')}
-            className={`scada-btn ${activeView === 'mv01' ? 'scada-btn-primary' : ''}`}
-            style={{ fontSize: '11px', padding: '4px 8px' }}
-          >
-            MV01 (3KL)
-          </button>
-          <button
-            onClick={() => setCameraView('mv02')}
-            className={`scada-btn ${activeView === 'mv02' ? 'scada-btn-primary' : ''}`}
-            style={{ fontSize: '11px', padding: '4px 8px' }}
-          >
-            MV02 (Makeup)
-          </button>
-          <button
-            onClick={() => setCameraView('filters')}
-            className={`scada-btn ${activeView === 'filters' ? 'scada-btn-primary' : ''}`}
-            style={{ fontSize: '11px', padding: '4px 8px' }}
-          >
-            Cartridge Filters
-          </button>
-          <button
-            onClick={() => setCameraView('hv')}
-            className={`scada-btn ${activeView === 'hv' ? 'scada-btn-primary' : ''}`}
-            style={{ fontSize: '11px', padding: '4px 8px' }}
-          >
-            Holding Suite (HV)
-          </button>
-          <button
-            onClick={() => setCameraView('pumps')}
-            className={`scada-btn ${activeView === 'pumps' ? 'scada-btn-primary' : ''}`}
-            style={{ fontSize: '11px', padding: '4px 8px' }}
-          >
-            Pumps CFP01/02
-          </button>
+          {(
+            [
+              ['overview', 'Overview'],
+              ['mv01', 'MV01 (3KL)'],
+              ['mv02', 'MV02 (Makeup)'],
+              ['filters', 'Cartridge Filters'],
+              ['hv', 'Holding Suite (HV)'],
+              ['pumps', 'Pumps CFP01/02'],
+            ] as const
+          ).map(([key, label]) => (
+            <button
+              key={key}
+              onClick={() => setCameraView(key)}
+              className={`scada-btn ${activeView === key ? 'scada-btn-primary' : ''}`}
+              style={{ fontSize: '11px', padding: '4px 8px' }}
+            >
+              {label}
+            </button>
+          ))}
         </div>
       </div>
 
-      {/* Floating Right Control Widgets: Zoom, Auto-Rotate & Guidance */}
+      {/* Right Control Widgets */}
       <div
         style={{
           position: 'absolute',
@@ -1517,20 +1787,10 @@ export const Plant3DView: React.FC = () => {
             backdropFilter: 'blur(8px)',
           }}
         >
-          <button
-            onClick={() => handleZoom('in')}
-            className="scada-btn"
-            style={{ padding: '6px' }}
-            title="Zoom In"
-          >
+          <button onClick={() => handleZoom('in')} className="scada-btn" style={{ padding: '6px' }} title="Zoom In">
             <ZoomIn size={14} />
           </button>
-          <button
-            onClick={() => handleZoom('out')}
-            className="scada-btn"
-            style={{ padding: '6px' }}
-            title="Zoom Out"
-          >
+          <button onClick={() => handleZoom('out')} className="scada-btn" style={{ padding: '6px' }} title="Zoom Out">
             <ZoomOut size={14} />
           </button>
           <button
@@ -1540,29 +1800,24 @@ export const Plant3DView: React.FC = () => {
             }}
             className={`scada-btn ${autoRotate ? 'scada-btn-primary' : ''}`}
             style={{ padding: '6px' }}
-            title="Toggle Cleanroom Digital Twin Turntable Rotation"
+            title="Toggle Turntable Rotation"
           >
             <RotateCw size={14} />
           </button>
-          <button
-            onClick={() => setCameraView('overview')}
-            className="scada-btn"
-            style={{ padding: '6px' }}
-            title="Reset Perspective"
-          >
+          <button onClick={() => setCameraView('overview')} className="scada-btn" style={{ padding: '6px' }} title="Reset View">
             <RefreshCw size={14} />
           </button>
         </div>
       </div>
 
-      {/* Floating Bottom Telemetry HUD */}
+      {/* Bottom Telemetry HUD */}
       <div
         className="scada-card-glow"
         style={{
           position: 'absolute',
           bottom: 16,
           right: 16,
-          width: '340px',
+          width: '350px',
           padding: '14px',
           background: 'rgba(15, 23, 42, 0.94)',
           backdropFilter: 'blur(10px)',
@@ -1629,9 +1884,9 @@ export const Plant3DView: React.FC = () => {
           </div>
 
           <div className="scada-digital-box" style={{ flexDirection: 'column', alignItems: 'flex-start', padding: '6px' }}>
-            <span style={{ fontSize: '10px', color: 'var(--scada-text-dim)' }}>PRESSURE</span>
-            <span style={{ fontSize: '13px', color: activeVessel.pressure >= 2.5 ? '#f43f5e' : '#38bdf8', fontWeight: 700 }}>
-              {activeVessel.pressure.toFixed(2)} Bar
+            <span style={{ fontSize: '10px', color: 'var(--scada-text-dim)' }}>FILTER SKID FLOW</span>
+            <span style={{ fontSize: '13px', color: plant.flows.throughFilter2 > 0 ? '#10b981' : '#94a3b8', fontWeight: 700 }}>
+              {plant.flows.throughFilter2.toFixed(1)} L/s • ΔP {plant.filters.F02.differentialPressure.toFixed(2)}
             </span>
           </div>
 
@@ -1666,10 +1921,9 @@ export const Plant3DView: React.FC = () => {
           }}
         >
           <strong style={{ color: '#93c5fd' }}>Cursor Operations:</strong>
-          <br />• Left-Drag to Orbit / Rotate Plant
-          <br />• Right-Drag to Pan • Wheel to Zoom
-          <br />• Click any Vessel, Pump, Valve or Mixer to operate
-          <br />• In <span style={{ color: '#fb923c' }}>MANUAL mode</span>: Click valves directly to Toggle Open/Close!
+          <br />• Left-Drag Orbit • Right-Drag Pan • Wheel Zoom
+          <br />• Click Vessel, Filter, Pump, or Mixer to inspect/operate
+          <br />• In <span style={{ color: '#fb923c' }}>MANUAL mode</span>: Click any valve directly to Toggle Open/Close!
         </div>
       </div>
     </div>
