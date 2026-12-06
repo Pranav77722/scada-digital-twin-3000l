@@ -3,7 +3,7 @@
 // 3000L Sterile Manufacturing Plant (MV01, MV02, HV01, HV02, CFP01-02, F01-02)
 // ============================================================================
 
-import React, { useState } from 'react';
+import React, { useState, useRef, useEffect, useCallback } from 'react';
 import {
   RotateCcw, ZoomIn, ZoomOut, Flame, ShieldCheck, Zap, Activity
 } from 'lucide-react';
@@ -20,6 +20,170 @@ export const PidMimicScreen: React.FC = () => {
 
   const [zoom, setZoom] = useState<number>(1);
   const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const [isDragging, setIsDragging] = useState<boolean>(false);
+
+  const viewportRef = useRef<HTMLDivElement | null>(null);
+  const zoomRef = useRef<number>(1);
+  const panRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+  const dragRef = useRef<{
+    active: boolean;
+    startX: number;
+    startY: number;
+    origPanX: number;
+    origPanY: number;
+    moved: boolean;
+  }>({ active: false, startX: 0, startY: 0, origPanX: 0, origPanY: 0, moved: false });
+  const suppressNextClickRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    zoomRef.current = zoom;
+  }, [zoom]);
+
+  useEffect(() => {
+    panRef.current = pan;
+  }, [pan]);
+
+  const zoomAtPoint = useCallback((nextZoomRaw: number, clientX: number, clientY: number) => {
+    const el = viewportRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const cx = clientX - rect.left;
+    const cy = clientY - rect.top;
+
+    const curZoom = zoomRef.current;
+    const curPan = panRef.current;
+    const nextZoom = Math.min(4.0, Math.max(0.5, Number(nextZoomRaw.toFixed(3))));
+    if (nextZoom === curZoom) return;
+
+    const localX = (cx - curPan.x) / curZoom;
+    const localY = (cy - curPan.y) / curZoom;
+
+    const nextPan = {
+      x: cx - localX * nextZoom,
+      y: cy - localY * nextZoom,
+    };
+
+    zoomRef.current = nextZoom;
+    panRef.current = nextPan;
+    setZoom(nextZoom);
+    setPan(nextPan);
+  }, []);
+
+  const zoomCenter = useCallback((factorOrDelta: number, isMultiplier = false) => {
+    const el = viewportRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const nextZoom = isMultiplier
+      ? zoomRef.current * factorOrDelta
+      : zoomRef.current + factorOrDelta;
+    zoomAtPoint(nextZoom, rect.left + rect.width / 2, rect.top + rect.height / 2);
+  }, [zoomAtPoint]);
+
+  const resetView = useCallback(() => {
+    zoomRef.current = 1;
+    panRef.current = { x: 0, y: 0 };
+    setZoom(1);
+    setPan({ x: 0, y: 0 });
+  }, []);
+
+  const focusSection = useCallback((svgX: number, svgY: number, targetZoom: number) => {
+    const el = viewportRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const w = rect.width;
+    const h = rect.height;
+    const svgScale = Math.min(w / 1280, h / 720);
+    const offsetX = (w - 1280 * svgScale) / 2;
+    const offsetY = (h - 720 * svgScale) / 2;
+    const px = offsetX + svgX * svgScale;
+    const py = offsetY + svgY * svgScale;
+
+    const nextPan = {
+      x: w / 2 - px * targetZoom,
+      y: h / 2 - py * targetZoom,
+    };
+    zoomRef.current = targetZoom;
+    panRef.current = nextPan;
+    setZoom(targetZoom);
+    setPan(nextPan);
+  }, []);
+
+  // Mouse wheel cursor-anchored zoom (non-passive so preventDefault stops page scroll)
+  useEffect(() => {
+    const el = viewportRef.current;
+    if (!el) return;
+
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const factor = e.deltaY < 0 ? 1.15 : 1 / 1.15;
+      zoomAtPoint(zoomRef.current * factor, e.clientX, e.clientY);
+    };
+
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, [zoomAtPoint]);
+
+  // Global mouse drag pan listeners
+  useEffect(() => {
+    const onMouseMove = (e: MouseEvent) => {
+      if (!dragRef.current.active) return;
+      const dx = e.clientX - dragRef.current.startX;
+      const dy = e.clientY - dragRef.current.startY;
+      if (!dragRef.current.moved && Math.hypot(dx, dy) > 4) {
+        dragRef.current.moved = true;
+        setIsDragging(true);
+      }
+      if (dragRef.current.moved) {
+        const nextPan = {
+          x: dragRef.current.origPanX + dx,
+          y: dragRef.current.origPanY + dy,
+        };
+        panRef.current = nextPan;
+        setPan(nextPan);
+      }
+    };
+
+    const onMouseUp = () => {
+      if (!dragRef.current.active) return;
+      if (dragRef.current.moved) {
+        suppressNextClickRef.current = true;
+        setTimeout(() => {
+          suppressNextClickRef.current = false;
+        }, 50);
+      }
+      dragRef.current.active = false;
+      dragRef.current.moved = false;
+      setIsDragging(false);
+    };
+
+    window.addEventListener('mousemove', onMouseMove);
+    window.addEventListener('mouseup', onMouseUp);
+    return () => {
+      window.removeEventListener('mousemove', onMouseMove);
+      window.removeEventListener('mouseup', onMouseUp);
+    };
+  }, []);
+
+  const handleViewportMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
+    // Allow left-drag or middle-drag to pan
+    if (e.button !== 0 && e.button !== 1) return;
+    dragRef.current = {
+      active: true,
+      startX: e.clientX,
+      startY: e.clientY,
+      origPanX: panRef.current.x,
+      origPanY: panRef.current.y,
+      moved: false,
+    };
+  };
+
+  const handleViewportDoubleClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (zoomRef.current < 1.8) {
+      zoomAtPoint(2.2, e.clientX, e.clientY);
+    } else {
+      resetView();
+    }
+  };
 
   const mv01 = plant.vessels.MV01;
   const mv02 = plant.vessels.MV02;
@@ -79,6 +243,7 @@ export const PidMimicScreen: React.FC = () => {
 
   const handleValveClick = (e: React.MouseEvent, vid: string) => {
     e.stopPropagation();
+    if (suppressNextClickRef.current) return;
     scadaAudio.playClick();
     if (isManual && !e.shiftKey) {
       const currentOpen = valves[vid]?.actualState === 'open';
@@ -210,7 +375,7 @@ export const PidMimicScreen: React.FC = () => {
           </span>
         </div>
 
-        {/* Zoom & Pan Controls */}
+        {/* Zoom, Pan & Section Focus Controls */}
         <div
           className="scada-card"
           style={{
@@ -218,13 +383,14 @@ export const PidMimicScreen: React.FC = () => {
             alignItems: 'center',
             padding: '2px',
             background: 'rgba(14, 19, 29, 0.88)',
+            gap: '2px',
           }}
         >
           <button
-            onClick={() => setZoom((z) => Math.min(1.8, z + 0.15))}
+            onClick={() => zoomCenter(1.25, true)}
             className="scada-btn"
             style={{ padding: '4px 8px', border: 'none', background: 'transparent' }}
-            title="Zoom In"
+            title="Zoom In (or Scroll Up at cursor)"
           >
             <ZoomIn size={14} />
           </button>
@@ -232,23 +398,47 @@ export const PidMimicScreen: React.FC = () => {
             {Math.round(zoom * 100)}%
           </span>
           <button
-            onClick={() => setZoom((z) => Math.max(0.6, z - 0.15))}
+            onClick={() => zoomCenter(1 / 1.25, true)}
             className="scada-btn"
             style={{ padding: '4px 8px', border: 'none', background: 'transparent' }}
-            title="Zoom Out"
+            title="Zoom Out (or Scroll Down at cursor)"
           >
             <ZoomOut size={14} />
           </button>
           <button
-            onClick={() => {
-              setZoom(1);
-              setPan({ x: 0, y: 0 });
-            }}
+            onClick={resetView}
             className="scada-btn"
             style={{ padding: '4px 8px', border: 'none', background: 'transparent' }}
-            title="Reset View"
+            title="Reset Zoom & Pan (100%)"
           >
             <RotateCcw size={14} />
+          </button>
+
+          <span style={{ color: '#334155', padding: '0 2px' }}>|</span>
+
+          <button
+            onClick={() => focusSection(260, 320, 1.85)}
+            className="scada-btn"
+            style={{ padding: '3px 7px', fontSize: '10px', border: 'none', background: 'transparent', color: '#93c5fd' }}
+            title="Zoom to MV01 & MV02 Vessels"
+          >
+            MV01/02
+          </button>
+          <button
+            onClick={() => focusSection(680, 340, 2.1)}
+            className="scada-btn"
+            style={{ padding: '3px 7px', fontSize: '10px', border: 'none', background: 'transparent', color: '#93c5fd' }}
+            title="Zoom to Cartridge Filter Skid F01 & F02"
+          >
+            Filters
+          </button>
+          <button
+            onClick={() => focusSection(1030, 350, 1.85)}
+            className="scada-btn"
+            style={{ padding: '3px 7px', fontSize: '10px', border: 'none', background: 'transparent', color: '#93c5fd' }}
+            title="Zoom to Holding Vessels HV01/02 & Filling Line"
+          >
+            HV01/02
           </button>
         </div>
       </div>
@@ -385,30 +575,50 @@ export const PidMimicScreen: React.FC = () => {
           <div style={{ width: '12px', height: '3px', background: '#94a3b8' }} />
           <span>Drain / Condensate</span>
         </div>
+        <span style={{ color: '#475569' }}>|</span>
+        <span style={{ color: '#93c5fd' }}>Scroll: Zoom at Cursor • Drag: Pan • Dbl-Click: Focus Section</span>
       </div>
 
-      {/* Main SVG Vector P&ID Diagram */}
+      {/* Interactive Cursor-Zoom & Drag-Pan Viewport */}
       <div
+        ref={viewportRef}
+        onMouseDown={handleViewportMouseDown}
+        onDoubleClick={handleViewportDoubleClick}
+        onClickCapture={(e) => {
+          if (suppressNextClickRef.current) {
+            e.stopPropagation();
+            e.preventDefault();
+          }
+        }}
         style={{
           flex: 1,
           width: '100%',
           height: '100%',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          transform: `scale(${zoom}) translate(${pan.x}px, ${pan.y}px)`,
-          transformOrigin: 'center center',
-          transition: 'transform 0.1s ease-out',
+          overflow: 'hidden',
+          position: 'relative',
+          cursor: isDragging ? 'grabbing' : 'grab',
+          userSelect: 'none',
         }}
       >
-        <svg
-          viewBox="0 0 1280 720"
+        <div
           style={{
             width: '100%',
             height: '100%',
-            maxHeight: 'calc(100vh - 120px)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
+            transformOrigin: '0 0',
+            transition: isDragging ? 'none' : 'transform 0.12s ease-out',
           }}
         >
+          <svg
+            viewBox="0 0 1280 720"
+            style={{
+              width: '100%',
+              height: '100%',
+            }}
+          >
           <defs>
             <linearGradient id="liquidGradMv01" x1="0%" y1="100%" x2="0%" y2="0%">
               <stop offset="0%" stopColor="#0284c7" stopOpacity="0.88" />
@@ -1233,7 +1443,8 @@ export const PidMimicScreen: React.FC = () => {
           {renderValve('PV135', 1055, 345, '#38bdf8', 'right', true)}
           {renderValve('PV100', 970, 336, '#94a3b8', 'right', true)}
           {renderValve('PV139', 970, 600, '#94a3b8', 'right', true)}
-        </svg>
+          </svg>
+        </div>
       </div>
     </div>
   );
