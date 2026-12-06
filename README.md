@@ -1,716 +1,391 @@
-# SCADA Digital Twin — 3000L Fully Automatic Sterile Manufacturing Plant
+# SCADA Digital Twin — 3000 L Fully Automatic Sterile Manufacturing Plant
 
 > **Stericon Pharma Pvt. Ltd. / Sadhana Verfahren Sistemas Pvt. Ltd.**
-> Based on FDS: `SES_FDS_Sterile_R03` | PLC Target: Siemens S7-1500F
+> Based on FDS: `SES_FDS_Sterile_R03` | PLC Target: Siemens S7-1500F (Simulated 100 ms Cyclic Tick)
+>
+> **Live App:** https://scada-digital-twin-3000l.vercel.app
+> **GitHub Repository:** https://github.com/Pranav77722/scada-digital-twin-3000l
 
-A browser-based, real-time SCADA simulation of a 3000L sterile pharmaceutical manufacturing plant. The entire process — vessels, valves, pumps, mixers, sensors, alarms, interlocks, and batch records — runs client-side with a 100ms physics tick loop, mirroring a real PLC cyclic interrupt (OB35).
+A real-time, browser-based **SCADA Digital Twin** of a **3000 L Sterile Injectable Pharmaceutical Manufacturing Plant**. Every vessel, sanitary diaphragm valve, centrifugal pump, agitator motor, `0.45 µm` / `0.22 µm` cartridge filter, pressure loop, steam sterilization ($F_0$ lethality), alarm, safety interlock, and batch record runs client-side with a fixed **100 ms** physics loop mirroring a PLC cyclic interrupt (`OB35`).
+
+Whether you are a **first-time user** learning how a sterile pharma skid works or demonstrating automated sequences for engineering review, this guide explains **every equipment tag, pressure behavior, valve ON/OFF rule, and step-by-step operation**.
 
 ---
 
 ## Table of Contents
 
-1. [Prerequisites](#1-prerequisites)
-2. [Installation & Launch](#2-installation--launch)
-3. [Application Layout](#3-application-layout)
-4. [Header Controls (Top Bar)](#4-header-controls-top-bar)
-5. [Navigation Tabs (All 9 Screens)](#5-navigation-tabs-all-9-screens)
-   - [5.1 P&ID Mimic](#51-pid-mimic)
-   - [5.2 3D Digital Twin](#52-3d-digital-twin)
-   - [5.3 Process Sequences](#53-process-sequences)
-   - [5.4 Instruments & Valves](#54-instruments--valves)
-   - [5.5 Alarms & Events](#55-alarms--events)
-   - [5.6 Trends](#56-trends)
-   - [5.7 Batch Records](#57-batch-records)
-   - [5.8 Safety Interlocks](#58-safety-interlocks)
-   - [5.9 Calibration & Settings](#59-calibration--settings)
-6. [Plant Equipment Overview](#6-plant-equipment-overview)
-7. [Process Sequences — Step-by-Step](#7-process-sequences--step-by-step)
-8. [Demo Scenarios (Quick Presets)](#8-demo-scenarios-quick-presets)
-9. [Simulation Controls](#9-simulation-controls)
-10. [Alarm & Interlock System](#10-alarm--interlock-system)
-11. [Walkthrough: Running a Full Batch](#11-walkthrough-running-a-full-batch)
-12. [NPM Scripts Reference](#12-npm-scripts-reference)
-13. [Tech Stack](#13-tech-stack)
-14. [Project Structure](#14-project-structure)
+1. [How to Launch (Live or Local)](#1-how-to-launch-live-or-local)
+2. [Plant Overview — How the Entire Plant Works (For Beginners)](#2-plant-overview--how-the-entire-plant-works-for-beginners)
+3. [How Pressure, Temperature, Flow & Sterility Work](#3-how-pressure-temperature-flow--sterility-work)
+4. [Complete Equipment & Valve Reference (What Every Control Turns ON/OFF)](#4-complete-equipment--valve-reference-what-every-control-turns-onoff)
+5. [Step-by-Step Guide for New Users (Manual Operation)](#5-step-by-step-guide-for-new-users-manual-operation)
+6. [Automated Process Sequences (AUTO Mode — Step-by-Step)](#6-automated-process-sequences-auto-mode--step-by-step)
+7. [Demo Scenarios (Instant 1-Click Presets)](#7-demo-scenarios-instant-1-click-presets)
+8. [Using the P&ID Mimic & 3D Digital Twin Controls](#8-using-the-pid-mimic--3d-digital-twin-controls)
+9. [All 9 HMI Screens Explained](#9-all-9-hmi-screens-explained)
+10. [Safety Interlocks, Deadhead Protection & Alarms](#10-safety-interlocks-deadhead-protection--alarms)
+11. [Tech Stack, NPM Scripts & Project Structure](#11-tech-stack-npm-scripts--project-structure)
 
 ---
 
-## 1. Prerequisites
+## 1. How to Launch (Live or Local)
 
-| Requirement | Version |
-|:---|:---|
-| **Node.js** | v18 or later (LTS recommended) |
-| **npm** | v9 or later (ships with Node.js) |
-| **Browser** | Google Chrome, Microsoft Edge, or Firefox (latest) |
+### Option 1 — Open Online (No Setup Needed)
+Open **https://scada-digital-twin-3000l.vercel.app** in any modern browser. The simulation starts running automatically at `1x` speed in `AUTO` mode.
 
-> **Note:** No backend server, database, or external API is required. Everything runs in-browser.
-
----
-
-## 2. Installation & Launch
-
+### Option 2 — Run Locally
 ```bash
-# 1. Navigate to the app directory
-cd "d:\Final Year Project\Scada Simulation\scada-app"
-
-# 2. Install dependencies (first time only)
+git clone https://github.com/Pranav77722/scada-digital-twin-3000l.git
+cd scada-digital-twin-3000l
 npm install
-
-# 3. Start the development server
 npm run dev
 ```
+Open the printed `http://localhost:5173/` URL.
 
-Vite will start and display:
+---
+
+## 2. Plant Overview — How the Entire Plant Works (For Beginners)
+
+Think of the plant as **4 stainless-steel tanks**, **2 pumps**, **2 agitator mixers**, and **2 membrane filters** connected in sequence from left to right:
 
 ```
-  VITE v8.x.x  ready in ... ms
-
-  ➜  Local:   http://localhost:5173/
-  ➜  Network: use --host to expose
+  [WFI Water] ──(PV10)──▶ [ MV01: 3000L Main Vessel ] ◀──(PV25)── [ MV02: 500L Makeup Vessel ]
+  [Pure Steam]──(PV14)──▶       (Heats / Cools / Mixes)
+  [N2 / Air]  ──(PV01/08)▶              │
+                                      (PV03)
+                                        ▼
+                                 [ Pump CFP01 ] ──(PV18 CIP Spray Return back to MV01)
+                                        │
+                                      (PV30)
+                                        ▼
+                            [ Filter F01 (0.45 µm) ] ──(PV38 Drain)
+                                        │
+                                      (PV31)
+                                        ▼
+                            [ Filter F02 (0.22 µm) ] ──(PV39 Drain)
+                                        │
+                          ┌───────────(PV40 / PV41)───────────┐
+                          ▼                                   ▼
+                 [ HV01: 1500L Tank ]                [ HV02: 1500L Tank ]
+                          │                                   │
+                        (PV50)                              (PV51)
+                          └───────────────┬───────────────────┘
+                                          ▼
+                                   [ Pump CFP02 ] ──(PV52)──▶ [ Sterile Filling Line ]
 ```
 
-**Open [http://localhost:5173/](http://localhost:5173/) in your browser.**
-
-The simulation begins automatically — all sensors read ambient values, vessels are empty, and the system is in `AUTO` mode at `1x` speed.
-
----
-
-## 3. Application Layout
-
-The interface follows the ISA-101 High Performance HMI standard and is organized top-to-bottom:
-
-```
-┌──────────────────────────────────────────────────────┐
-│  HEADER BAR  (Mode | Speed | Presets | E-Stop | Clock) │
-├──────────────────────────────────────────────────────┤
-│  ALARM BANNER  (flashes red when critical alarms)      │
-├──────────────────────────────────────────────────────┤
-│  NAVIGATION TABS  (9 screen tabs)                      │
-├──────────────────────────────────────────────────────┤
-│                                                        │
-│           ACTIVE SCREEN CONTENT                        │
-│           (P&ID, 3D View, Process, etc.)               │
-│                                                        │
-├──────────────────────────────────────────────────────┤
-│  FOOTER  (PLC status | PROFINET | Air Pressure | F0)   │
-└──────────────────────────────────────────────────────┘
-```
+### What happens in a real sterile batch from start to finish?
+1. **Clean (`CIP`)**: Wash `MV01` and flush residue using WFI water, hot cleaning recirculation (`CFP01` + `PV18`), and drain (`PV05`).
+2. **Leak Test (`PHT`)**: Close all bottom valves and pressurize `MV01` + filters with sterile air/N₂ (`PV01` + `PV08`) to `2.5 Bar` to confirm there are zero leaks.
+3. **Sterilize (`SIP`)**: Inject `> 121.5 °C` pure steam (`PV14`, `PV15`, `PV35`) to kill all microbes until cumulative lethality **$F_0 \ge 15.0\text{ min}$**, then cool under a positive **Sterile Nitrogen ($N_2$) blanket (`0.5 Bar`)**.
+4. **Manufacture Batch (`BATCH`)**: Charge `2400 L` WFI (`PV10`), heat to `60 °C` via jacket steam (`PV19`), mix active ingredients with agitator `MM01`, add `500 L` makeup solution from `MV02` (`PV25`), cool to `25 °C` (`PV20`), and verify pH (`6.8–7.4`) & conductivity.
+5. **Sterile Filtration & Holding**: Pump solution with `CFP01` through the `0.45 µm` prefilter (`F01`) and `0.22 µm` sterilizing filter (`F02`) into sterile holding tanks `HV01` and `HV02`.
+6. **Aseptic Filling Transfer**: Pump finished sterile product from `HV01`/`HV02` using `CFP02` (`PV50`/`PV51` + `PV52`) to the sterile filling line.
 
 ---
 
-## 4. Header Controls (Top Bar)
+## 3. How Pressure, Temperature, Flow & Sterility Work
 
-The header bar is always visible and provides the primary operator controls:
+### 3.1 How Pressure Works in This Simulation
+Every vessel and filter pressure responds realistically to valves, steam, and pumps:
 
-### 4.1 Operating Mode Switch
-
-| Mode | Color | Description |
-|:---|:---|:---|
-| **AUTO** | Green | Automatic mode. Process sequences control valves, pumps, and mixers automatically. |
-| **MANUAL** | Amber | Manual mode. Operator can directly toggle individual valves, start/stop pumps and mixers from the Instruments & Valves screen. |
-
-Click `AUTO` or `MANUAL` to switch.
-
-### 4.2 Simulation Speed & Play/Pause
-
-| Control | Description |
-|:---|:---|
-| ▶ / ⏸ (Play/Pause) | Green = Running, Red = Paused. Click to toggle. |
-| `1x` `2x` `5x` `10x` | Simulation speed multiplier. Use `10x` to fast-forward through long SIP hold phases. |
-
-### 4.3 Load Demo Scenario
-
-A dropdown selector with four pre-built demonstration states:
-
-| Preset | What It Does |
-|:---|:---|
-| **Reset / Standby Initial State** | Clears all state. Vessels empty, ambient temperature, no alarms. |
-| **SIP Cycle (122°C Sterilization Hold + F0)** | Jumps into an active SIP sequence at Step 3 (sterilization hold) with MV01 at 122.3°C, pressure 1.25 Bar, and F0 at 12.4 min. |
-| **Batch Compounding (2400L WFI + Agitator)** | Starts a batch formulation with MV01 already filled to 2400L, temperature 58.5°C, and agitator running at 120 RPM. |
-| **Safety Trip (PT01 Overpressure > 3.0 Bar)** | Triggers an overpressure fault at 3.35 Bar with a critical alarm. Demonstrates the alarm and interlock system. |
-
-### 4.4 Alarm Badge
-
-Displays the count of active (unacknowledged) alarms. Click to jump directly to the **Alarms & Events** screen.
-
-### 4.5 Emergency Stop (E-STOP)
-
-A red button simulating the **MFG Area Emergency Stop Push Button (I1.0)**:
-
-- **Click once** → Activates E-Stop. All pumps stop, all mixers stop, steam and feed valves close, hooter sounds, area lamp turns red.
-- **Click again** → Releases E-Stop. Equipment can be restarted.
-
-### 4.6 Digital Clock
-
-Displays current real-time clock (wall clock, not simulation time).
+| Pressure Source / Sink | Valve / Control | Target Pressure & Rate | Why It Happens |
+| :--- | :--- | :--- | :--- |
+| **High-Pressure Air / N₂ Test (`PV01`)** | Open `PV01` | Builds `MV01` (`PT01`) toward **`2.60 Bar`** (`+0.18 Bar/s`) | Used during **PHT (Pressure Hold Test)** to test tanks and seals at `2.5 Bar` for leaks |
+| **Sterile N₂ Blanket (`PV08`, `PV95`, `PV135`)** | Open `PV08` (`MV01`), `PV95` (`HV01`), `PV135` (`HV02`), or turn **STERILE MODE: ON** | Maintains **`0.50–0.65 Bar`** positive pressure on sterilized vessels | Keeps pressure slightly above atmospheric so unsterile room air can **never** leak into a sterile tank |
+| **Direct Steam SIP (`PV14`, `PV15`)** | Open `PV14` or `PV15` while `TS01 >= 100 °C` | Saturated steam builds pressure toward **`1.25 Bar`** (`+0.09 Bar/s`) | Saturated steam at `121.5–123.5 °C` naturally creates `~1.25 Bar` gauge pressure |
+| **Venting & Draining (`PV02`, `PV32`, `PV05`, `PV94`, `PV100`, `PV136`, `PV139`)** | Open any vent or bottom drain on a vessel | Drops vessel pressure down to **`0.01–0.02 Bar`** (`-0.20 to -0.25 Bar/s`) | Relieves pressure safely through sterile vent filters or drains |
+| **Natural Leak Decay** | All vents/drains closed while pressurized | Tiny decay (`-0.0003 Bar/s`) | Simulates realistic static seal retention during PHT hold |
+| **Filter Operating Differential Pressure ($\Delta P$)** | `CFP01` pumping through `F01` / `F02` | `PT03` / `PT04` inlet `~1.89–2.4 Bar`, outlet `1.75 Bar`, $\Delta P \approx 0.14\text{–}0.80\text{ Bar}$ | Pressure drop across membrane; rises as filter flow or cartridge fouling increases |
+| **Pump Deadhead Pressure Spike** | `CFP01` running + `PV03` open, while `PV30` (or `PV31`/`PV40`/`PV41`) is closed | `PT03` spikes to **`2.65 Bar`** (or `F01`/`F02` pressurizes to **`2.45 Bar`**) with `0 L/s` flow | Warns you (`ALM020`) that pump discharge is blocked against a closed valve! |
+| **Overpressure Safety Trip** | `PT01 > 3.0 Bar` | Automatically closes `PV19` and `PV14` and triggers **`ALM047`** (`IL008`) | Protects the 3000 L vessel from over-pressurization |
 
 ---
 
-## 5. Navigation Tabs (All 9 Screens)
+### 3.2 How Liquid Flow Works (Strict Valve-Gating Rule)
+**Liquid NEVER teleports across closed valves.** Every pipe segment flows **only** when every required valve along that path is **`OPEN` (green)** and the pump (if required) is **`RUNNING`**:
 
-### 5.1 P&ID Mimic
-
-**Tab Label:** `P&ID MIMIC`
-
-The primary operator overview screen showing an interactive Piping & Instrumentation Diagram of the entire plant.
-
-**What You See:**
-- All four vessels (MV01, MV02, HV01, HV02) with animated liquid fill levels
-- Valve status badges (green = open, gray = closed, amber = transit/fault)
-- Pump status indicators (CFP01, CFP02, CFP03) with RPM readout
-- Mixer/agitator status (MM01, MM02)
-- Live sensor readouts overlaid on vessels (temperature, pressure, level, weight)
-- Animated flow lines showing active WFI flow, steam, nitrogen, product transfer, and drain paths
-- Zoom in/out and pan controls
-
-**How to Interact:**
-- Click on any vessel, valve, pump, mixer, or sensor to open the **Equipment Detail Modal** with full properties.
-- Flow animations activate automatically when the corresponding valves and pumps are running.
+| Flow Route | Required Valve(s) OPEN | Required Pump | Flow Rate & Behavior |
+| :--- | :--- | :--- | :--- |
+| **WFI → `MV01`** | `PV10` | *(Header pressure)* | Fills `MV01` at **`~37.5 L/s`** (stops at `3000 L`) |
+| **WFI → `MV02`** | `PV24` | *(Header pressure)* | Fills `MV02` at **`15 L/s`** (stops at `500 L`) |
+| **`MV02` → `MV01` Makeup** | `PV25` | *(Gravity / transfer)* | Transfers **`25 L/s`** from `MV02` into `MV01` (mass conserved) |
+| **`MV01` Drain** | `PV05` | *(Gravity)* | Drains `MV01` at **`20 L/s`** |
+| **`MV02` Drain** | `PV28` | *(Gravity)* | Drains `MV02` at **`15 L/s`** |
+| **CIP Spray Loop (`MV01 → MV01`)** | `PV03` + `PV18` (or `PV16`) | `CFP01` (`> 200 RPM`) | Recirculates **`~28 L/s`** through spray ball; lowers conductivity `CS01` |
+| **Filtration to `HV01` only** | `PV03` + `PV30` + `PV31` + **`PV40`** | `CFP01` (`> 200 RPM`) | Flows through `F01` & `F02` at **`~35 L/s`** into `HV01` only (`HV02` stays untouched) |
+| **Filtration to `HV02` only** | `PV03` + `PV30` + `PV31` + **`PV41`** | `CFP01` (`> 200 RPM`) | Flows through `F01` & `F02` at **`~35 L/s`** into `HV02` only (`HV01` stays untouched) |
+| **Split Filtration (`HV01` & `HV02`)** | `PV03` + `PV30` + `PV31` + **`PV40` + `PV41`** | `CFP01` (`> 200 RPM`) | Splits flow **50/50** into `HV01` and `HV02` (redirects if one fills to `1500 L`) |
+| **Filter-1 Sample / Flush Drain** | `PV03` + `PV30` + `PV38` | `CFP01` (`> 200 RPM`) | Flushes `F01` and reduces fouling `%` |
+| **Filter-2 Sample / Flush Drain** | `PV03` + `PV30` + `PV31` + `PV39` | `CFP01` (`> 200 RPM`) | Flushes `F01` & `F02` and reduces fouling `%` |
+| **`HV01` / `HV02` → Filling Line** | (`PV50` and/or `PV51`) + **`PV52`** | `CFP02` (`> 200 RPM`) | Pumped delivery at **`~20 L/s`** to aseptic filling line (accumulates `fillingTotalL`) |
+| **`HV01` / `HV02` Drains** | `PV100` (`HV01`), `PV139` (`HV02`) | *(Gravity)* | Drains holding vessel at **`15 L/s`** |
 
 ---
 
-### 5.2 3D Digital Twin
-
-**Tab Label:** `3D DIGITAL TWIN`
-
-An interactive 3D rendering of the manufacturing plant using Three.js and React Three Fiber.
-
-**How to Interact:**
-- **Left-click + drag** → Rotate the 3D view
-- **Scroll** → Zoom in/out
-- **Right-click + drag** → Pan the camera
-- Equipment colors and animations update in real-time based on simulation state
+### 3.3 How Temperature & Sterilization ($F_0$) Work
+- **Direct Pure Steam (`PV14` or `PV15` OPEN)**: Heats `MV01` rapidly (`+2.2 °C/s`) up to **`123.5 °C`** for SIP sterilization.
+- **Filter Skid Steam (`PV35` OPEN, or `PV14` + `PV30` + `PV31` OPEN)**: Heats `F01` & `F02` (`+2.6 °C/s`) up to **`123.0 °C`**; once filters reach **`>= 121.0 °C`**, `F01` and `F02` are marked **`STERILE`**.
+- **Jacket Heating Steam (`PV19` OPEN)**: Gently heats `MV01` (`+0.9 °C/s`) up to **`60.0 °C`** during batch formulation (or **`66.0 °C`** during CIP). *Interlock: `PV19` automatically shuts off if `MV01` level `< 200 L` (dry heating protection) or pressure `> 3.0 Bar`.*
+- **Chilled Water Cooling (`PV20` or `PV21` OPEN)**: Cools `MV01` (`-1.0 °C/s`) down toward **`24.0 °C`**.
+- **Cumulative $F_0$ Lethality**: Whenever `MV01` is `>= 100 °C`, $F_0$ accumulates automatically (`10^((T - 121.1)/10)` scaled to sim speed). Once **`F0 >= 15.0 min`**, `MV01` is marked **`✓ STERILE`**.
 
 ---
 
-### 5.3 Process Sequences
-
-**Tab Label:** `SEQUENCES`
-
-The automation control center. This is where you start, monitor, pause, and abort automated process sequences.
-
-**Layout:**
-- **Left Panel:** List of all 5 available process sequences with their current status
-- **Right Panel:** Detailed step-by-step execution view of the selected sequence
-
-**Available Sequences:**
-
-| Sequence | ID | Type | Vessel | Steps | Purpose |
-|:---|:---|:---|:---|:---|:---|
-| PHT - MV01 (3000L) + Cartridge Filter | `SEQ_PHT_MV01` | PHT | MV01 | 6 | Pressure Hold Test to verify vessel seal integrity |
-| SIP - MV01 (3000L) with Makeup Vessel | `SEQ_SIP_MV01` | SIP | MV01 | 6 | Steam-In-Place sterilization with F0 accumulation |
-| CIP - Manufacturing Vessel 3000L | `SEQ_CIP_MV01` | CIP | MV01 | 5 | Clean-In-Place wash cycle |
-| Batch Formulation - 3000L Sterile Solution | `SEQ_BATCH_3000L` | BATCH | MV01 | 10 | Full production batch compounding |
-| Product Transfer to HV01 | `SEQ_TRANSFER_HV01` | PRODUCT_TRANSFER | HV01 | 3 | Transfer finished product from MV01 to holding vessel |
-
-**Operator Controls (per sequence):**
-
-| Button | Action |
-|:---|:---|
-| ▶ **START SEQUENCE** | Begin or restart the selected sequence from Step 1 |
-| ⏸ **PAUSE** | Pause the running sequence (valves hold position) |
-| ⏭ **NEXT STEP** | Force-advance to the next step (skip transition condition) |
-| ⏹ **ABORT** | Emergency abort — stops all pumps/mixers, marks sequence as failed |
-
-**Step Details:** Each step shows:
-- Step number and operation name
-- Description of what is happening
-- Transition condition required to advance
-- Elapsed time vs. target time
-- Valve tags that are opened/closed in this step
-
-**F0 Lethality Badge:** Visible at the top-right. During SIP, this tracks the accumulated F0 value (target ≥ 15.0 min for sterility assurance).
+### 3.4 How Sterile Mode (`STERILE: ON/OFF`) Works
+Located in the **Top Header**, **P&ID Mimic**, and **3D Digital Twin**:
+- **`STERILE: ON`**:
+  1. Automatically keeps a **`0.50 Bar`** sterile positive-pressure $N_2$ blanket on any sterilized vessel (`MV01`, `HV01`, `HV02`) whose vent/drain valves are closed.
+  2. Monitors the sterile barrier during liquid transfer: if you attempt to filter/transfer through an **unsterilized** filter (`F01`/`F02`) or into an **unsterilized** holding vessel (`HV01`/`HV02`), it raises warning **`ALM019`** (`STERILE BARRIER WARNING`).
+- **`STERILIZE ALL` Button**:
+  - Instantly validates SIP sterility (`isSterilized = true`, `F0 >= 18.5 min`, integrity passed) across `MV01`, `MV02`, `F01`, `F02`, `HV01`, `HV02`, activates `STERILE: ON`, and establishes `0.52 Bar` positive $N_2$ blankets so you can immediately run sterile manual transfers without waiting for a full thermal SIP cycle.
 
 ---
 
-### 5.4 Instruments & Valves
+## 4. Complete Equipment & Valve Reference (What Every Control Turns ON/OFF)
 
-**Tab Label:** `INSTRUMENTS & VALVES`
+### 4.1 Header Controls (Top Bar)
+| Control | Options / States | What It Does |
+| :--- | :--- | :--- |
+| **`AUTO` / `MANUAL`** | `AUTO` (Green) / `MANUAL` (Amber) | **`AUTO`**: Sequences control all valves/pumps/mixers automatically (switching back to `AUTO` clears manual valve overrides). **`MANUAL`**: You directly open/close valves and start/stop pumps, mixers, and filter operations. |
+| **`STERILE: ON / OFF`** | `ON` (Green) / `OFF` (Gray) | Turns Sterile Mode positive N₂ blanket maintenance and sterile barrier checking ON or OFF. |
+| **`STERILIZE ALL`** | Button (P&ID / 3D bar) | Marks all 4 vessels & both filters as SIP-sterilized, turns Sterile Mode ON, and applies `0.5 Bar` $N_2$ blankets. |
+| **▶ / ⏸ Play/Pause** | Green (Running) / Red (Paused) | Starts or freezes the 100 ms physics simulation tick. (Starts running automatically on load.) |
+| **`1x` `2x` `5x` `10x`** | Speed Multipliers | Accelerates simulation time up to `10×` (great for speeding up SIP holds, filling, and cooling). |
+| **`Load Demo Scenario...`** | Dropdown (5 presets) | Instantly loads Standby, Sterile Filtration Flow, SIP Hold, Batch Compounding, or Overpressure Trip. |
+| **`ALARMS`** | Badge with active count | Jumps straight to the ISA-18.2 Alarms & Events log. |
+| **`E-STOP`** | Red Pushbutton (`I1.0`) | **Click ON**: Immediately trips all pumps & mixers OFF, closes steam/feed valves (`PV14`, `PV15`, `PV16`, `PV19`, `PV10`), turns lamps red, sounds hooter. **Click OFF**: Releases E-Stop. |
 
-A comprehensive view of all field instrumentation and valve bank state, derived from FDS Sections 2.8.3 and 2.8.4.
+### 4.2 Complete Sanitary Valve Map (`ON = OPEN`, `OFF = CLOSED`)
+| Valve Tag | Location / Line | When **OPEN (Green)** | When **CLOSED (Gray)** |
+| :--- | :--- | :--- | :--- |
+| **`PV01`** | `MV01` Sterile Air/N₂ Pressurization | Pressurizes `MV01` up to `2.6 Bar` (used for PHT leak test) | Seals `2.6 Bar` high-pressure air inlet |
+| **`PV08`** | `MV01` Sterile N₂ Blanket | Applies `0.5–0.65 Bar` sterile N₂ blanket to `MV01` | Isolates `MV01` blanket feed |
+| **`PV02` / `PV32`** | `MV01` / `MV02` Sterile Vents | Vents vessel pressure back down to `0.02 Bar` | Holds pressure inside vessel |
+| **`PV10`** | `MV01` WFI Supply | Fills `MV01` with WFI water (`~37.5 L/s`) | Stops WFI water into `MV01` |
+| **`PV24`** | `MV02` WFI Supply | Fills `MV02` with WFI water (`15 L/s`) | Stops WFI water into `MV02` |
+| **`PV25` (`PV26`, `PV27`)** | `MV02` → `MV01` Transfer | Transfers `MV02` makeup solution into `MV01` (`25 L/s`) | Keeps `MV02` isolated from `MV01` |
+| **`PV14` / `PV15` / `PV16`** | `MV01` Direct Pure Steam | Injects saturated steam directly into `MV01` up to `123.5 °C` (`SIP`) | Stops direct steam injection |
+| **`PV19`** | `MV01` Heating Jacket Steam | Heats `MV01` jacket to `60 °C` (Batch) or `66 °C` (CIP) | Stops jacket heating |
+| **`PV20` / `PV21`** | `MV01` Jacket Chilled Water | Cools `MV01` down to `24 °C` | Stops chilled water cooling |
+| **`PV05` (`PV06`, `PV07`, `PV12`)** | `MV01` Bottom Drain / Condensate | Drains `MV01` liquid (`20 L/s`) & vents steam condensate | Seals bottom of `MV01` |
+| **`PV28`** | `MV02` Bottom Drain | Drains `MV02` liquid (`15 L/s`) | Seals bottom of `MV02` |
+| **`PV03`** | `MV01` Product Outlet → `CFP01` | Lets `CFP01` draw liquid out of `MV01` | Blocks `MV01` suction to `CFP01` |
+| **`PV18`** | `CFP01` → `MV01` CIP Return | Loops `CFP01` output back to `MV01` spray ball (`CIP` cleaning) | Disables CIP recirculation |
+| **`PV35`** | Filter Skid Pure Steam SIP | Feeds `123 °C` pure steam to `F01` & `F02` for sterilization | Isolates steam from filters |
+| **`PV30`** | Filter-1 (`F01`, `0.45 µm`) Inlet | Allows liquid from `CFP01` into `F01` | Blocks flow at `F01` (causes `PT03` deadhead if `CFP01` runs) |
+| **`PV31`** | Filter-2 (`F02`, `0.22 µm`) Inlet | Allows filtered liquid from `F01` into `F02` | Stops liquid between `F01` and `F02` |
+| **`PV38` / `PV39`** | `F01` / `F02` Sample & Flush Drains | Drains/flushes filters and lowers cartridge fouling `%` | Seals filter drains |
+| **`PV40`** | Holding Vessel `HV01` Feed Inlet | Feeds `F02` sterile filtrate into `HV01` | Blocks flow into `HV01` |
+| **`PV41`** | Holding Vessel `HV02` Feed Inlet | Feeds `F02` sterile filtrate into `HV02` | Blocks flow into `HV02` |
+| **`PV95` / `PV135`** | `HV01` / `HV02` Sterile N₂ Blankets | Maintains `0.52 Bar` positive sterile N₂ blanket on `HV01`/`HV02` | Isolates holding tank N₂ |
+| **`PV94` / `PV136`** | `HV01` / `HV02` Sterile Vents | Depressurizes `HV01` / `HV02` to atmospheric | Holds blanket pressure |
+| **`PV100` / `PV139`** | `HV01` / `HV02` Bottom Drains | Drains `HV01` / `HV02` (`15 L/s`) | Seals holding tank drains |
+| **`PV50`** | `HV01` Product Outlet → `CFP02` | Lets `CFP02` draw sterile product from `HV01` | Isolates `HV01` outlet |
+| **`PV51`** | `HV02` Product Outlet → `CFP02` | Lets `CFP02` draw sterile product from `HV02` | Isolates `HV02` outlet |
+| **`PV52`** | Filling Line Supply Isolation | Allows `CFP02` to deliver sterile solution to Filling Line | Blocks Filling Line discharge |
 
-**Three Sub-Tabs:**
-
-#### Sensors Tab
-Displays all sensors in a card grid:
-- **19 Temperature Sensors** (TS01–TS19): 0–150°C
-- **8 Pressure Transmitters** (PT01–PT08): -1 to 5 Bar
-- **1 Load Cell** (LC03): 0–3800 Kg
-- **Level Transmitters** (LT01–LT04): vessel liquid levels
-- **1 pH Sensor** (PH01): 0–14 pH
-- **1 Conductivity Sensor** (CD01): mS/cm
-
-Each sensor card shows: Tag ID, live value, unit, status indicator (normal/alarm/fault), and signal quality.
-
-#### Valves Tab
-Lists all pneumatic valves (PV01–PV208) with:
-- Commanded vs. Actual state
-- Open/Close toggle buttons (functional only in **MANUAL** mode)
-- Manual override indicator
-- Associated vessel
-
-#### Equipment Tab
-Shows pumps (CFP01, CFP02, CFP03) and mixers (MM01, MM02) with:
-- Run/Stop state, VFD Ready status
-- Speed setpoint vs. actual RPM
-- Trip/fault indicators
-
-**Filtering:** Use the vessel filter dropdown (ALL / MV01 / MV02 / HV01 / HV02) and search bar to narrow results.
-
----
-
-### 5.5 Alarms & Events
-
-**Tab Label:** `ALARMS & EVENTS`
-
-ISA-18.2 compliant alarm management screen, derived from FDS Section 8.3.
-
-**Two Sub-Tabs:**
-
-#### Live Alarms
-- Real-time alarm list sorted newest-first
-- Each alarm shows: ID, timestamp, severity, text, equipment tag, state, and corrective action
-- Color-coded severity: 🔴 Critical | 🟠 Alarm | 🟡 Warning | 🔵 Info
-
-**Alarm Actions:**
-
-| Button | Action |
-|:---|:---|
-| **ACK ALL** | Acknowledge all active alarms (changes state from `active` → `acknowledged`) |
-| **ACK** (per alarm) | Acknowledge a single alarm |
-| **CLEAR** (per alarm) | Remove a cleared alarm from the display |
-| **🔊 / 🔇** | Toggle audio alert sounds on/off |
-
-**Filtering:** Filter by severity (Critical / Alarm / Warning / Info) and state (Active / Acknowledged / Cleared).
-
-#### Reference Tab
-Displays the complete FDS alarm matrix — the full catalog of all possible alarms defined in FDS Section 8.3, even if they haven't been triggered yet.
+### 4.3 Pumps, Mixers & Filters (How to Control Them)
+- **Mixers (`MM01` on `MV01`, `MM02` on `MV02`)**:
+  - Click the motor icon at the top of `MV01` or `MV02` (in 2D P&ID or 3D view) or open from `INSTRUMENTS & VALVES` → `PUMPS, MIXERS & FILTERS`.
+  - In **`MANUAL`** mode: adjust RPM slider (`30–350 RPM`) and click **`START AGITATOR`** / **`STOP AGITATOR`**.
+  - **Safety Rule**: Vessel must have **`>= 150 L`** of liquid; otherwise `ALM004` warns/trips the motor to prevent dry-running damage!
+- **Pumps (`CFP01`, `CFP02`, `CFP03`)**:
+  - Click the pump circle (2D P&ID) or 3D pump body.
+  - In **`MANUAL`** mode: adjust VFD speed (`600–2800 RPM`) and click **`START PUMP`** / **`STOP PUMP`**.
+- **Filters (`F01 0.45 µm`, `F02 0.22 µm`)**:
+  - Click `F01` or `F02` in either 2D P&ID or 3D Digital Twin to open the **Filter Faceplate**:
+    - View live flow (`L/s`), differential pressure (`ΔP`), inlet/outlet pressure, temperature, fouling `%`, sterility, and integrity status.
+    - In **`MANUAL`** mode: click **`FLUSH / CLEAN FILTER`** (clears fouling back to `1%`) or **`STERILIZE & TEST`** (runs integrity check & marks sterile).
 
 ---
 
-### 5.6 Trends
+## 5. Step-by-Step Guide for New Users (Manual Operation)
 
-**Tab Label:** `TRENDS`
+Follow these exact clicks on the **P&ID MIMIC** (or **3D DIGITAL TWIN**) to run the whole plant manually:
 
-Real-time scrolling trend charts (using Recharts) showing historical data for key process variables:
+### Exercise 1 — Fill `MV01`, Mix & Transfer Makeup from `MV02`
+1. Click **`MANUAL`** in the top header (or P&ID toolbar).
+2. Click valve **`PV10`** (cyan WFI header at top-left of `MV01`) → it turns **green (`OPEN`)**, water streams into `MV01`, and `MV01` level rises. Wait until `MV01` reaches `~1000 L` (or `2400 L`), then click **`PV10`** again to close it.
+3. Click **`MM01`** (top motor box of `MV01`) → click **`START AGITATOR`** → close the popup and watch the impeller spin inside `MV01`.
+4. Click valve **`PV25`** (pipe at the bottom between `MV02` and `MV01`) → watch the `500 L` green makeup solution transfer from `MV02` into `MV01`. Click **`PV25`** again to close.
 
-| Trend | Tags Shown |
-|:---|:---|
-| Temperature | TS01 (MV01), TS03 (MV01 Drain), TS10 (HV01) |
-| Pressure | PT01 (MV01), PT05 (HV01) |
-| Level | MV01 Level, MV02 Level, HV01 Level, HV02 Level |
-| Weight / F0 | LC03 (Load Cell), Accumulated F0 Lethality |
+### Exercise 2 — Heat, Sterilize (SIP) & Establish Sterile Mode
+1. Click **`PV14`** (orange Pure Steam line) → `MV01` temperature (`TS01`) climbs to `123 °C`, pressure (`PT01`) rises to `~1.25 Bar`, and **$F_0$ Lethality** in the footer rises.
+2. Click **`PV35`** (steam branch to filters) → `F01` & `F02` heat up to `> 121 °C` and become **`✓ STERILE`**.
+3. Close **`PV14`** and **`PV35`**, then open **`PV20`** (chilled water jacket) to cool `MV01` down to `25 °C`, then close **`PV20`**.
+4. Click **`STERILE MODE: OFF`** → **`ON`** (or click **`STERILIZE ALL`** anytime to immediately sterilize all vessels & filters with `0.5 Bar` N₂ blankets).
 
-- Data is sampled every ~500ms and displayed as a rolling window of up to 150 data points
-- Use simulation speed `10x` to quickly build up trend history
-- Trends continue to update as long as the simulation is running (not paused)
+### Exercise 3 — Sterile Filtration (`MV01 → F01 → F02 → HV01 / HV02`)
+1. Make sure `MV01` has liquid (from Exercise 1).
+2. Open the route by clicking **`PV03`**, **`PV30`**, **`PV31`**, and **`PV40`** (also click **`PV41`** if you want to fill both `HV01` and `HV02` together).
+3. Click **`CFP01`** → click **`START PUMP`** → close popup.
+4. Watch liquid stream out of `MV01` through `CFP01` → `F01` → `F02` → `HV01` (and `HV02`).
+5. **Try closing `PV30`** while `CFP01` is running to observe safety behavior: downstream flow stops immediately, `PT03` spikes to `2.65 Bar`, `BLOCKED @ PV30` displays on the P&ID, and warning `ALM020` triggers! Re-open `PV30` to resume flow.
 
----
-
-### 5.7 Batch Records
-
-**Tab Label:** `BATCH RECORDS`
-
-Displays 21 CFR Part 11 style electronic batch records generated automatically when process sequences complete.
-
-**Each batch record contains:**
-- Batch number (auto-generated, e.g., `ST-2026-4837`)
-- Cycle number
-- Process type (PHT / SIP / CIP / BATCH / PRODUCT_TRANSFER)
-- Target vessel
-- Start and end timestamps
-- Operator name
-- Overall result: ✅ PASS or ❌ FAIL
-- Step-by-step execution log with timestamps
-- Recipe parameter setpoints
-- Associated alarms triggered during the batch
-
-> **Note:** Batch records appear only after a sequence runs to completion. Use the demo presets and `10x` speed to generate records quickly.
+### Exercise 4 — Transfer to Sterile Filling Line (`HV01 → CFP02 → Filling Line`)
+1. With liquid inside `HV01`, click **`PV50`** and **`PV52`** to open them.
+2. Click **`CFP02`** → click **`START PUMP`**.
+3. Watch filtered sterile product flow from `HV01` through `CFP02` into **`TO FILLING LINE`** with total delivered litres counting up.
 
 ---
 
-### 5.8 Safety Interlocks
+## 6. Automated Process Sequences (`AUTO` Mode — Step-by-Step)
 
-**Tab Label:** `SAFETY INTERLOCKS`
+Go to the **`SEQUENCES`** tab and click **`▶ START SEQUENCE`** (switching to `AUTO` automatically clears manual valve overrides and runs the sequence). Tip: set speed to **`5x`** or **`10x`** in the header to watch long cycles finish quickly.
 
-Displays the interlock safety matrix derived from FDS Section 5.
+### 6.1 PHT — Pressure Hold Test (`SEQ_PHT_MV01`, 6 Steps)
+Verifies `MV01` and cartridge filter housing integrity before sterilization:
+| Step | Operation | Valves Opened / Closed | Transition Condition |
+| :--- | :--- | :--- | :--- |
+| 1 | Initial System Pre-Check | Closes `PV01, PV02, PV03, PV05, PV10, PV12` | `6s` elapsed |
+| 2 | Pressurization via Sterile Air / N₂ | Opens `PV01, PV08, PV30, PV31` | `PT01 >= 2.45 Bar` |
+| 3 | Pressure Stabilization Phase | Closes `PV01, PV08` | `30s` elapsed |
+| 4 | Pressure Hold & Leak Rate Check | Holds sealed; validates `F01`/`F02` integrity | `60s` elapsed |
+| 5 | Depressurization / Venting | Opens `PV02, PV32` | `PT01 <= 0.1 Bar` |
+| 6 | Completion & Verification | Closes `PV02, PV32` | `5s` elapsed |
 
-**Key Interlocks:**
+### 6.2 SIP — Steam-in-Place (`SEQ_SIP_MV01`, 6 Steps)
+Sterilizes `MV01`, lines, and filter skid to `SAL 10⁻⁶` and enables Sterile Mode:
+| Step | Operation | Valves Opened / Closed | Transition Condition |
+| :--- | :--- | :--- | :--- |
+| 1 | Pre-Check & Drain Line Purge | Opens `PV05, PV06, PV07, PV12`; closes feeds | `10s` elapsed |
+| 2 | Pure Steam Injection & Heat Up | Opens `PV14, PV15, PV16, PV35, PV05, PV06` | `TS01 >= 121.5 °C` |
+| 3 | Sterilization Hold & $F_0$ Accumulation | Holds `PV14, PV15, PV35, PV05` | `90s` hold AND `F0 >= 15.0 min` |
+| 4 | Steam Bleed & Condensate Purge | Closes steam (`PV14, PV15, PV16, PV35`); opens traps | `15s` elapsed |
+| 5 | Sterile N₂ Blanket & Cooling | Opens `PV08, PV20, PV21, PV95, PV135`; closes drains | `TS01 <= 30.5 °C` |
+| 6 | Sterile State Hold | Keeps `PV08, PV95, PV135` open; marks all **`STERILE`** | `10s` elapsed → `sterileMode = true` |
 
-| Interlock | Trigger | Action |
-|:---|:---|:---|
-| **Agitator Level Interlock** | MV01 liquid level < 150L while mixer MM01 is running | Trips MM01 mixer motor, raises critical alarm `ALM004` |
-| **Heater Cutoff Interlock** | MV01 level < 200L with heating valve PV19 open, OR MV01 pressure > 3.0 Bar | Closes jacket steam valve PV19, raises overpressure alarm `ALM047` |
+### 6.3 CIP — Clean-in-Place (`SEQ_CIP_MV01`, 5 Steps)
+Washes `MV01`, spray ball piping, and cleans filter fouling:
+| Step | Operation | Active Valves / Drives | Transition Condition |
+| :--- | :--- | :--- | :--- |
+| 1 | Pre-Rinse with WFI | Opens `PV10, PV03` | `MV01 >= 400 L` (or `20s`) |
+| 2 | Alkaline Wash Recirculation | Closes `PV10`; opens `PV03, PV18, PV19`; runs `CFP01` + `MM01` | `Temp >= 64 °C` & `35s` |
+| 3 | Intermediate Drain | Stops `CFP01`/`MM01`; opens `PV05`; closes `PV18, PV19, PV03` | `MV01 <= 20 L` (or `25s`) |
+| 4 | Final WFI Rinse & Conductivity Check | Opens `PV10, PV05` | `CS01 <= 1.3 uS/cm` & `10s` |
+| 5 | Air Blow & Drying | Closes `PV10`; opens `PV08, PV05` | `20s` elapsed |
 
-Each interlock shows:
-- Active/Inactive status (highlighted when tripped)
-- Trigger condition description
-- Affected equipment list
-- Corrective action to take
-- Whether it can be reset
+### 6.4 Batch Formulation — 3000 L (`SEQ_BATCH_3000L`, 10 Steps)
+Full sterile manufacturing cycle from WFI charging to `HV01`/`HV02` filtration:
+| Step | Operation | Active Valves / Drives | Transition Condition |
+| :--- | :--- | :--- | :--- |
+| 1 | Pre-Sterile Verification & N₂ Inerting | Opens `PV08, PV02`; closes drains | `10s` elapsed |
+| 2 | WFI Water Charging (`2400 L`) | Opens `PV10`; closes `PV02` | `MV01 >= 2400 L` |
+| 3 | 5-Step Temperature Ramp to `60 °C` | Opens jacket steam `PV19` | `TS01 >= 59.5 °C` |
+| 4 | Agitator Start & Material Addition | Starts `MM01` at `120 RPM` | `30s` elapsed |
+| 5 | Dissolution & Homogenization | Continues `MM01` at `60 °C` | `50s` elapsed |
+| 6 | Makeup Addition from `MV02` (`500 L`) | Opens `PV25, PV26, PV27` + `CFP01` / `MM01` | `MV01 >= 2880 L` or `MV02 <= 15 L` |
+| 7 | Batch Cooling to `25 °C` | Closes `PV19`; opens `PV20, PV21` | `TS01 <= 25.5 °C` |
+| 8 | In-Process QC Check (`PH01`, `CS01`) | Closes cooling; stops `MM01` | `15s` elapsed |
+| 9 | `0.22 µm` Sterile Filtration to `HV01/02` | Opens `PV03, PV30, PV31, PV40, PV41`; runs `CFP01` | `MV01 <= 25 L` or `HV01/HV02 >= 1450 L` |
+| 10 | Filter Blowdown & Batch Seal | Stops `CFP01`; closes filtration valves; holds `PV08, PV95, PV135` | `10s` elapsed |
 
----
-
-### 5.9 Calibration & Settings
-
-**Tab Label:** `CALIBRATION & SETTINGS`
-
-Engineering-level configuration screen derived from FDS Section 4.
-
-**Sections:**
-
-1. **5-Step Heating Parameter Profile** (FDS Section 4.1)
-   - Configure the temperature ramp profile used during batch heating
-   - Each step has: Start Temp, End Temp, Ramp Rate, Hold Time
-
-2. **Sensor Calibration Ranges**
-   - View calibration ranges for all analog inputs
-   - Temperature sensors: 0–150°C
-   - Pressure transmitters: -1 to 5 Bar
-   - Load cell: 0–3800 Kg
-
-3. **Simulation Physics Tuning**
-   - Adjust fill rates, drain rates, heating/cooling rates
-
-4. **Save Configuration** button (flashes virtual PLC memory update confirmation)
-
----
-
-## 6. Plant Equipment Overview
-
-### Vessels
-
-| Tag | Name | Capacity | Description |
-|:---|:---|:---|:---|
-| **MV01** | Manufacturing Vessel | 3000 L | Primary manufacturing vessel — all PHT/SIP/CIP/Batch processes target this vessel |
-| **MV02** | Makeup Vessel | 500 L | Volume makeup vessel — starts with 500L pre-prepared solution |
-| **HV01** | Holding Vessel 01 | 1500 L | Product holding vessel (receives finished product from MV01) |
-| **HV02** | Holding Vessel 02 | 1500 L | Redundant holding vessel |
-
-### Pumps
-
-| Tag | Description |
-|:---|:---|
-| **CFP01** | Product transfer pump (MV01 → Filters → HV01/HV02) |
-| **CFP02** | Filling line pump (HV01 → filling machine) |
-| **CFP03** | CIP return pump |
-
-### Mixers / Agitators
-
-| Tag | Description | Vessel |
-|:---|:---|:---|
-| **MM01** | Manufacturing vessel magnetic mixer | MV01 |
-| **MM02** | Makeup vessel mixer | MV02 |
-
-### Key Valve Groups
-
-| Valves | Function |
-|:---|:---|
-| PV01, PV08 | Nitrogen / Sterile air inlet (pressurization) |
-| PV02, PV32 | Sterile vent (depressurization) |
-| PV05, PV06, PV07 | Bottom drain / condensate |
-| PV10 | WFI (Water for Injection) inlet to MV01 |
-| PV14, PV15, PV16 | Pure steam inlet (direct steam for SIP) |
-| PV19 | Jacket steam (heating for batch) |
-| PV20, PV21 | Jacket chilled water (cooling) |
-| PV25, PV26 | Makeup solution transfer from MV02 |
-| PV03, PV40, PV41 | Product transfer line (to HV01 or HV02) |
-| PV50 | Filling line outlet from HV01 |
+### 6.5 Product Transfer (`SEQ_TRANSFER_HV01`, 3 Steps)
+Transfers sterile product from `HV01` to the Filling Line:
+1. **Step 1**: Filling line handshake (`10s`).
+2. **Step 2**: Opens `PV95` (N₂ assist), `PV50`, `PV52` and runs `CFP02` until `HV01 <= 30 L` (or `45s`).
+3. **Step 3**: Stops `CFP02`, closes `PV50`/`PV52`, preserves sterile positive N₂ hold (`PV95`).
 
 ---
 
-## 7. Process Sequences — Step-by-Step
+## 7. Demo Scenarios (Instant 1-Click Presets)
 
-### 7.1 PHT (Pressure Hold Test) — 6 Steps
+Use **`Load Demo Scenario...`** in the top header anytime:
 
-Tests the sealed integrity of MV01 before sterilization.
-
-| Step | Operation | Transition |
-|:---|:---|:---|
-| 1 | Initial System Pre-Check | All bottom valves confirmed closed |
-| 2 | Pressurization via Sterile Air / N₂ to 2.5 Bar | PT01 ≥ 2.5 Bar |
-| 3 | Pressure Stabilization Phase | Timer elapsed (30s sim) |
-| 4 | Pressure Hold & Leak Rate Measurement | Timer elapsed & pressure drop ≤ 0.05 Bar |
-| 5 | Depressurization / Controlled Venting | PT01 ≤ 0.1 Bar |
-| 6 | PHT Completion & Verification | Auto complete |
-
-### 7.2 SIP (Steam-In-Place) — 6 Steps
-
-Sterilizes MV01 using saturated pure steam. Accumulates F0 lethality.
-
-| Step | Operation | Transition |
-|:---|:---|:---|
-| 1 | Pre-Check & Drain Line Purge | Timer (10s) |
-| 2 | Pure Steam Injection & Heating Up | TS01 ≥ 121.5°C |
-| 3 | Sterilization Hold & F0 Accumulation | Timer elapsed AND F0 ≥ 15.0 min |
-| 4 | Steam Bleed & Condensate Evacuation | Timer (15s) |
-| 5 | Sterile Air / N₂ Blanket & Cooling | TS01 ≤ 30°C |
-| 6 | Sterile State Hold & Ready for Batch | Timer (10s), vessel marked STERILE |
-
-### 7.3 CIP (Clean-In-Place) — 5 Steps
-
-Automated wash cycle for MV01 and associated piping.
-
-### 7.4 Batch Formulation (3000L) — 10 Steps
-
-Full production batch compounding:
-
-| Step | Operation | Transition |
-|:---|:---|:---|
-| 1 | Batch Parameter Pre-Check | Timer |
-| 2 | WFI Charging to 2400L | MV01 level ≥ 2400L |
-| 3 | Jacket Heating to 60°C | Temperature ≥ 59.5°C |
-| 4 | Ingredient Dosing | Timer |
-| 5 | Agitator Mixing | Timer |
-| 6 | Makeup Volume to 3000L | MV01 level ≥ 2950L |
-| 7 | Cooling Phase | Temperature ≤ 25.5°C |
-| 8 | QC Sampling | Timer |
-| 9 | Product Transfer to HV01 | MV01 level ≤ 30L |
-| 10 | Batch Completion | Timer |
-
-### 7.5 Product Transfer to HV01 — 3 Steps
-
-Transfers finished product from MV01 through filter skid to Holding Vessel 01.
+| Preset | Starting Plant State | What to Observe |
+| :--- | :--- | :--- |
+| **Reset / Standby Initial State** | All tanks empty (`MV02` at `500 L`), `24 °C`, `0.02 Bar`, valves closed | Clean baseline for manual tests or starting from scratch |
+| **Sterile Filtration & Flow (Active Transfer)** | `MV01` at `2200 L`, `HV01`/`HV02` at `320 L`, `CFP01` & `MM01` running, `PV03/PV30/PV31/PV40/PV41` & N₂ blanket (`PV08/PV95/PV135`) open, Sterile Mode `ON` | Live liquid flowing through `F01` & `F02` into both `HV01` & `HV02` in 2D & 3D |
+| **SIP Cycle (122°C Sterilization Hold + F0)** | SIP Step 3 active, `MV01` at `122.3 °C` (`1.25 Bar`), `F0 = 12.4 min` | Watch $F_0$ reach `15.0 min`, then auto-cool with sterile N₂ blanket |
+| **Batch Compounding (2400L WFI + Agitator)** | Batch Step 4 active, `MV01` at `2400 L`, `58.5 °C`, `MM01` at `120 RPM`, `MM02` at `150 RPM`, Sterile Mode `ON` | Watch dissolution, `MV02` makeup transfer, cooling, and sterile filtration |
+| **Safety Trip (PT01 Overpressure > 3.0 Bar)** | `PT01` at `3.35 Bar`, critical alarm `ALM047` active, `IL008` tripped | Inspect alarm banner, acknowledge alarms, and view tripped interlock |
 
 ---
 
-## 8. Demo Scenarios (Quick Presets)
+## 8. Using the P&ID Mimic & 3D Digital Twin Controls
 
-Use the **"Load Demo Scenario..."** dropdown in the header for instant demonstrations:
+### P&ID Mimic (`P&ID MIMIC` Tab)
+- **Zoom at Cursor (`50% – 400%`)**: Scroll mouse wheel up/down over any area to zoom into that exact spot.
+- **Pan**: Click and drag anywhere on the diagram to move around.
+- **Double-Click Zoom**: Double-click any spot to zoom `220%` onto that section (double-click again to return to `100%`).
+- **Quick Section Focus Buttons**: Click **`MV01/02`**, **`Filters`**, **`HV01/02`**, or **Reset (`100%`)** in the top-left bar.
+- **Operate Equipment**:
+  - In **`MANUAL`** mode: **click any valve** directly to toggle `OPEN` / `CLOSED` (Right-click or `Shift + Click` opens its Faceplate).
+  - Click any **Vessel**, **Filter (`F01`/`F02`)**, **Pump (`CFP01`/`CFP02`)**, or **Mixer (`MM01`/`MM02`)** to open its interactive Faceplate.
 
-### Scenario 1: Reset / Standby
-- All vessels empty, temperature 24°C, pressure 0.02 Bar
-- All valves closed, pumps and mixers stopped
-- No active alarms
-- Useful for starting fresh
-
-### Scenario 2: SIP Active (Sterilization Hold)
-- SIP sequence running, currently on **Step 3** (Sterilization Hold)
-- MV01: 122.3°C, 1.25 Bar
-- F0 accumulated: 12.4 / 15.0 min (watch it climb to 15.0 in real-time)
-- At `10x` speed, F0 reaches 15.0 in seconds and the sequence advances through cooling
-
-### Scenario 3: Batch Ready (Compounding)
-- Batch sequence active
-- MV01: 2400L filled, 58.5°C, agitator MM01 running at 120 RPM
-- Watch the mixing, heating, and volume makeup in action
-
-### Scenario 4: Safety Trip (Overpressure)
-- MV01 pressure: 3.35 Bar (exceeds 3.0 Bar safety limit)
-- Critical alarm `ALM047` fires immediately
-- Heater cutoff interlock activates
-- Navigate to Alarms screen to see and acknowledge the alarm
-- Navigate to Safety Interlocks screen to see the active trip
+### 3D Digital Twin (`3D DIGITAL TWIN` Tab)
+- **Left-Drag**: Orbit 360° around the cleanroom skid.
+- **Right-Drag**: Pan camera. **Scroll**: Zoom. **Double-Click equipment**: Focus camera smoothly.
+- **Translucent Sight Tanks & Flow Streams**: See actual liquid levels inside `MV01`, `MV02`, `HV01`, `HV02`, spinning agitator blades, animated flow beads inside active pipes, glowing filter bowls (`F01`/`F02`), and raised green actuator collars on open valves.
+- **Camera Presets**: `Overview`, `MV01 (3KL)`, `MV02 (Makeup)`, `Cartridge Filters`, `Holding Suite (HV)`, `Pumps CFP01/02`.
 
 ---
 
-## 9. Simulation Controls
+## 9. All 9 HMI Screens Explained
 
-### Speed Control
-The simulation runs at a fixed 100ms real-time tick (matching a PLC OB35 cyclic interrupt). The speed multiplier scales the simulated time per tick:
-
-| Speed | Effective Rate | Best For |
-|:---|:---|:---|
-| `1x` | Real-time | Observing valve transit, pump ramp-up |
-| `2x` | 2× faster | General operation |
-| `5x` | 5× faster | Watching batch fill and heating |
-| `10x` | 10× faster | Fast-forwarding SIP hold, CIP cycles, cooling phases |
-
-### Pause/Resume
-- Click the ▶/⏸ button in the header
-- When paused: all physics, process sequences, and alarms freeze
-- Sensor values and trend charts hold their last value
-
-### Physics Simulated
-
-| Parameter | Behavior |
-|:---|:---|
-| **Vessel Level** | Increases with WFI inflow (PV10 open), decreases with drain (PV05) or transfer (CFP01 + PV03) |
-| **Temperature** | Rises with direct steam (PV14/PV15, up to 123.5°C) or jacket steam (PV19, up to 60°C); drops with chilled water (PV20/PV21) or ambient dissipation |
-| **Pressure** | Rises with N₂/air injection (PV01/PV08) or steam; drops with venting (PV02/PV32) or natural decay |
-| **Weight** | Tracks MV01 level × 1.0 kg/L + 120 kg tare |
-| **pH** | Approaches 7.20 during mixing |
-| **Conductivity** | Oscillates around 1.05 mS/cm during mixing |
-| **VFD Ramp** | Pumps and mixers ramp speed gradually (not instant start/stop) |
-| **Sensor Noise** | All analog readings have realistic measurement jitter |
+1. **`P&ID MIMIC`**: Interactive schematic, animated flows, cursor zoom/pan, Sterile Mode controls.
+2. **`3D DIGITAL TWIN`**: Real-time Three.js cleanroom simulation with raycast hover tooltips & floating telemetry badges.
+3. **`SEQUENCES`**: Start, pause, force-next-step, or abort `PHT`, `SIP`, `CIP`, `BATCH`, and `PRODUCT_TRANSFER`.
+4. **`INSTRUMENTS & VALVES`**: Searchable grid of all 31 configured sensors (`TS01–19`, `PT01–08`, `LC03`, `PH01`, `CS01–02`), all 45 sanitary valves, pumps (`CFP01–03`), mixers (`MM01–02`), and filters (`F01–02`).
+5. **`ALARMS & EVENTS`**: ISA-18.2 live alarm table (Acknowledge / Acknowledge All / Clear / Audio toggle) + full FDS Section 8.3 reference table.
+6. **`TRENDS`**: Multi-pen Recharts historian (`TS01`, `TS03`, `TS10`, `PT01`, `PT05`, tank levels, `LC03`, `F0`) with freeze buffer and **CSV export**.
+7. **`BATCH RECORDS`**: Printable 21 CFR Part 11 style Electronic Batch Record dossier with CQA parameters and operator/QA sign-off.
+8. **`SAFETY INTERLOCKS`**: Hardware Emergency Stop test/reset buttons (`I1.0`, `I1.2`, `I0.6`) and live `IL001–IL009` interlock matrix.
+9. **`CALIBRATION & SETTINGS`**: Editable 5-step heating band parameters, simulation speed controls, and plant dynamics summary.
 
 ---
 
-## 10. Alarm & Interlock System
+## 10. Safety Interlocks, Deadhead Protection & Alarms
 
-### Key Alarms (FDS Section 8.3)
-
-| Alarm ID | Trigger | Severity | Equipment |
-|:---|:---|:---|:---|
-| `ALM001` | MFG Area Emergency Stop pressed | Critical | E-Stop |
-| `ALM002` | Holding Area Emergency Stop pressed | Critical | E-Stop |
-| `ALM004` | Mixer motor trip (level < 150L) | Critical | MM01 |
-| `ALM018` | Main Panel Emergency Stop | Critical | E-Stop |
-| `ALM047` | PT01 overpressure > 3.0 Bar | Critical | PT01 |
-| `ALM055` | TS01 over-temperature > 135°C | Critical | TS01 |
-
-### Alarm Lifecycle (ISA-18.2)
-
-```
-  ACTIVE  ──[Operator ACK]──▶  ACKNOWLEDGED  ──[Condition Clears]──▶  CLEARED
-    │                                                                      │
-    └──────── Flashing alarm banner, audio alert ──────────────────────────┘
-```
-
-### Safety Interlocks
-
-| ID | Condition | Action |
-|:---|:---|:---|
-| `INT_AGITATOR_LEVEL` | MV01 level < 150L + MM01 running | Trips MM01, raises ALM004 |
-| `INT_HEATER_CUTOFF` | MV01 level < 200L + PV19 open, OR pressure > 3.0 Bar | Closes PV19, raises ALM047 |
+| Interlock / Alarm | Trigger Condition | Automatic PLC Protective Action |
+| :--- | :--- | :--- |
+| **`IL001` / `IL002`** | Multiple sequences or CIP active | Process mutex prevents conflicting cycles |
+| **`IL003` / `IL004`** (`ALM001`/`002`/`018`) | MFG (`I1.0`), Holding (`I1.2`), or Main Panel (`I0.6`) E-Stop | Stops all pumps & mixers, closes steam/WFI valves, sounds hooter |
+| **`IL005` (`ALM003`)** | Compressed utility air pressure low | Disables pneumatic valve actuation |
+| **`IL007` (`ALM004`)** | `MM01` running while `MV01 < 150 L` (or start attempt `< 150 L`) | Trips/blocks agitator motor to prevent dry-run mechanical seal failure |
+| **`IL008` (`ALM047`)** | `MV01` pressure `> 3.0 Bar` or jacket steam `PV19` open below `200 L` | Closes heating/steam valves (`PV19`, `PV14`) and raises critical alarm |
+| **`IL009` (`ALM055`)** | `TS01 > 135 °C` | Triggers over-temperature alarm |
+| **`ALM019`** | Transferring product through unsterilized filter/vessel while **Sterile Mode** is `ON` | Warns operator to run SIP or click `STERILIZE ALL` |
+| **`ALM020`** | `CFP01` running with `PV03` open while `PV30` is closed (no CIP) | Alerts deadhead pressure spike (`PT03 ~2.65 Bar`); stops flow at `PV30` |
 
 ---
 
-## 11. Walkthrough: Running a Full Batch
+## 11. Tech Stack, NPM Scripts & Project Structure
 
-Here is a recommended sequence for a complete demonstration from startup to finished product:
+- **Stack**: React 19, TypeScript, Vite 8, Zustand 5, Three.js (`OrbitControls`), Recharts 3, Lucide React.
+- **Scripts**:
+  - `npm run dev` — Start development server
+  - `npm run build` — Run TypeScript check (`tsc -b`) and production bundle (`vite build`)
+  - `npm run preview` — Preview production `dist/` locally
+  - `npm run lint` — Run `oxlint` static checks
 
-### Step 1 — Reset Plant
-1. Select **"Reset / Standby Initial State"** from the demo dropdown
-2. Verify on P&ID Mimic: all vessels empty, all valves closed
-
-### Step 2 — Run PHT (Pressure Hold Test)
-1. Go to **SEQUENCES** tab
-2. Select **"PHT - MV01 (3000L) + Cartridge Filter"**
-3. Click **▶ START SEQUENCE**
-4. Watch the 6 steps: pressurize → stabilize → hold → depressurize → pass
-5. Set speed to `5x` to fast-forward
-
-### Step 3 — Run SIP (Sterilization)
-1. Select **"SIP - MV01 (3000L) with Makeup Vessel"**
-2. Click **▶ START SEQUENCE**
-3. Watch temperature climb to 121.5°C on Step 2
-4. On Step 3, observe F0 lethality accumulating in the badge
-5. Set speed to `10x` to fast-forward the hold phase
-6. After F0 ≥ 15.0 min and hold timer elapses, sequence advances to cooling
-7. Vessel is marked **STERILE** after completion
-
-### Step 4 — Run Batch Formulation
-1. Select **"Batch Formulation - 3000L Sterile Solution"**
-2. Click **▶ START SEQUENCE**
-3. Watch WFI charging fill MV01 to 2400L
-4. Observe jacket heating to 60°C
-5. See ingredient dosing and agitator mixing
-6. Volume makeup brings MV01 to ~3000L
-7. Cooling phase brings temperature back to 25°C
-8. Product transfer to HV01 via CFP01
-
-### Step 5 — Check Batch Record
-1. Go to **BATCH RECORDS** tab
-2. View the completed batch report with all parameters and results
-
-### Step 6 — View Trends
-1. Go to **TRENDS** tab
-2. Observe the historical temperature, pressure, and level curves from the entire run
-
----
-
-## 12. NPM Scripts Reference
-
-| Command | Purpose |
-|:---|:---|
-| `npm run dev` | Start Vite dev server with Hot Module Replacement |
-| `npm run build` | Compile TypeScript and build optimized production bundle to `dist/` |
-| `npm run preview` | Serve and preview the production build locally |
-| `npm run lint` | Run oxlint for static code analysis |
-
----
-
-## 13. Tech Stack
-
-| Technology | Purpose |
-|:---|:---|
-| **React 19** | UI component framework |
-| **TypeScript** | Type-safe development |
-| **Vite 8** | Build tool and dev server |
-| **Zustand** | Global state management (bridges simulation engine ↔ React UI) |
-| **Three.js + React Three Fiber + Drei** | 3D digital twin rendering |
-| **Recharts** | Real-time trend charts |
-| **Lucide React** | Icon library |
-| **React Router DOM** | Navigation (available for future routing) |
-
----
-
-## 14. Project Structure
-
-```
+```text
 scada-app/
-├── index.html                          # Entry point
-├── package.json                        # Dependencies & scripts
-├── vite.config.ts                      # Vite configuration
-├── tsconfig.json                       # TypeScript config
-│
-├── src/
-│   ├── main.tsx                        # React DOM entry
-│   ├── App.tsx                         # Main container & 100ms tick dispatcher
-│   ├── App.css                         # App-level styles
-│   ├── index.css                       # Global SCADA design system (CSS variables)
-│   │
-│   ├── types/
-│   │   └── index.ts                    # All TypeScript interfaces & types
-│   │
-│   ├── store/
-│   │   └── useScadaStore.ts            # Zustand store (state bridge)
-│   │
-│   ├── simulation/
-│   │   ├── simulationEngine.ts         # Core physics & automation engine (892 lines)
-│   │   ├── plantConfig.ts              # Vessel, sensor, valve, pump, interlock configs
-│   │   └── processSequences.ts         # PHT, SIP, CIP, Batch, Transfer step definitions
-│   │
-│   ├── utils/
-│   │   └── soundEffects.ts             # Audio feedback (click, warning, critical alarm)
-│   │
-│   └── components/
-│       ├── layout/
-│       │   ├── Header.tsx              # Top control bar
-│       │   ├── Navigation.tsx          # Tab bar (9 screens)
-│       │   ├── AlarmBanner.tsx          # Flashing alarm strip
-│       │   └── Footer.tsx              # Status bar & PLC telemetry
-│       │
-│       ├── mimic/
-│       │   ├── PidMimicScreen.tsx       # Interactive P&ID diagram
-│       │   └── EquipmentDetailModal.tsx # Equipment detail popup
-│       │
-│       ├── digitalTwin3D/
-│       │   └── Plant3DView.tsx          # Three.js 3D plant view
-│       │
-│       ├── process/
-│       │   └── ProcessControlScreen.tsx # Sequence automation control
-│       │
-│       ├── instrumentation/
-│       │   └── InstrumentationScreen.tsx # Sensors & valve bank
-│       │
-│       ├── alarms/
-│       │   └── AlarmsScreen.tsx         # Alarm management (ISA-18.2)
-│       │
-│       ├── trends/
-│       │   └── TrendsScreen.tsx         # Real-time trend charts
-│       │
-│       ├── reports/
-│       │   └── BatchReportsScreen.tsx   # Electronic batch records
-│       │
-│       ├── interlocks/
-│       │   └── InterlocksScreen.tsx     # Safety interlock matrix
-│       │
-│       └── engineering/
-│           └── EngineeringSettingsScreen.tsx # Calibration & settings
-│
-└── dist/                               # Production build output
+├── index.html
+├── package.json
+├── README.md
+├── vite.config.ts
+└── src/
+    ├── App.tsx                                 # Main layout + 100 ms OB35 simulation tick
+    ├── index.css                               # ISA-101 dark HMI palette & pipe flow animations
+    ├── types/index.ts                          # Plant, vessel, filter, valve, flow & sequence types
+    ├── store/useScadaStore.ts                  # Zustand bridge between engine & React UI
+    ├── simulation/
+    │   ├── plantConfig.ts                      # Vessels, 31 sensors, 45 valves, F01/F02, pumps, interlocks
+    │   ├── processSequences.ts                 # PHT, SIP, CIP, Batch 3000L, Product Transfer sequences
+    │   └── simulationEngine.ts                 # Physics, valve-gated flow, ΔP, thermal, F0 & safety engine
+    └── components/
+        ├── layout/                             # Header (Mode/Sterile/Speed/Presets/E-Stop), Nav, Banner, Footer
+        ├── mimic/                              # PidMimicScreen (cursor zoom/pan) & EquipmentDetailModal
+        ├── digitalTwin3D/Plant3DView.tsx       # Three.js 3D plant, transparent tanks, flow beads & tooltips
+        ├── process/ProcessControlScreen.tsx    # Sequence step runner
+        ├── instrumentation/InstrumentationScreen.tsx
+        ├── alarms/AlarmsScreen.tsx
+        ├── trends/TrendsScreen.tsx
+        ├── reports/BatchReportsScreen.tsx
+        ├── interlocks/InterlocksScreen.tsx
+        └── engineering/EngineeringSettingsScreen.tsx
 ```
 
----
-
-## Footer Information
-
-- **FDS Reference:** SES_FDS_Sterile_R03
-- **PLC Target:** Siemens S7-1500F (simulated)
-- **Fieldbus:** PROFINET (simulated 100 Mbps)
-- **Valve Banks:** V1/V2 Pneumatic (simulated)
-- **Simulation Tick:** 100ms fixed interval (mirrors PLC OB35 cyclic interrupt)
-
-> ⚠️ **Disclaimer:** This is an educational simulation / digital twin for academic purposes. It is not connected to real industrial equipment. All process data is simulated.
+> ⚠️ **Disclaimer:** This is an educational SCADA Digital Twin simulation built for academic demonstration (`SES_FDS_Sterile_R03`). It is not connected to physical PLC hardware or plant equipment.
