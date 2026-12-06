@@ -772,7 +772,8 @@ export const Plant3DView: React.FC = () => {
 
     createValve3D('PV10', 'MV01 WFI Water Supply', new THREE.Vector3(-6, 7.6, 1.4));
     createValve3D('PV24', 'MV02 WFI Water Supply', new THREE.Vector3(-13, 5.5, 1.2));
-    createValve3D('PV01', 'Sterile N2 / Air Inlet', new THREE.Vector3(-4.8, 7.6, -1.2));
+    createValve3D('PV01', 'Sterile Air / N2 Pressurization Inlet', new THREE.Vector3(-4.8, 7.6, -1.2));
+    createValve3D('PV08', 'Sterile N2 Blanket Supply', new THREE.Vector3(-4.8, 7.6, -2.4));
     createValve3D('PV14', 'Direct Pure Steam SIP Valve', new THREE.Vector3(-7.2, 7.6, -1.2));
     createValve3D('PV19', 'Jacket Heating Steam Valve', new THREE.Vector3(-8.7, 2.5, 0));
     createValve3D('PV35', 'Filter Skid Steam SIP Valve', new THREE.Vector3(-1.8, 4.7, -0.8));
@@ -893,12 +894,20 @@ export const Plant3DView: React.FC = () => {
       (p) => p.flows.steamToFilters
     );
 
-    // Sterile N2 Blanket Path
+    // Sterile Air / N2 Pressurization Path (PV01) & N2 Blanket Path (PV08)
     createFlowPipe(
-      new THREE.Vector3(-15.5, 8.2, -2.4),
+      new THREE.Vector3(-15.5, 8.2, -1.2),
       new THREE.Vector3(-4.8, 6.8, -1.2),
       0x38bdf8,
-      (p) => p.flows.nitrogenToMv01
+      (p) => p.valves.PV01?.actualState === 'open'
+    );
+    createFlowPipe(
+      new THREE.Vector3(-15.5, 8.2, -2.4),
+      new THREE.Vector3(-4.8, 6.8, -2.4),
+      0x38bdf8,
+      (p) =>
+        p.valves.PV08?.actualState === 'open' ||
+        (p.sterileMode && p.vessels.MV01.isSterilized && p.valves.PV02?.actualState !== 'open' && p.valves.PV05?.actualState !== 'open')
     );
 
     // MV02 -> MV01 Makeup Transfer

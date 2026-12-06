@@ -35,8 +35,10 @@ export const PidMimicScreen: React.FC = () => {
   const isManual = plant.mode === 'manual';
 
   // Exact physics-driven flow states
-  const isN2Mv01 = flows.nitrogenToMv01;
-  const isN2Hv = flows.nitrogenToHv;
+  const isPv01Open = valves.PV01?.actualState === 'open';
+  const isN2BlanketMv01 = valves.PV08?.actualState === 'open' || (plant.sterileMode && mv01.isSterilized && valves.PV02?.actualState !== 'open' && valves.PV05?.actualState !== 'open');
+  const isN2Hv01 = valves.PV95?.actualState === 'open' || (plant.sterileMode && hv01.isSterilized && valves.PV94?.actualState !== 'open' && valves.PV100?.actualState !== 'open');
+  const isN2Hv02 = valves.PV135?.actualState === 'open' || (plant.sterileMode && hv02.isSterilized && valves.PV136?.actualState !== 'open' && valves.PV139?.actualState !== 'open');
   const isWfiMv01 = flows.wfiToMv01 > 0;
   const isWfiMv02 = flows.wfiToMv02 > 0;
   const isSteamMv01 = flows.steamToMv01;
@@ -435,29 +437,43 @@ export const PidMimicScreen: React.FC = () => {
           {/* PIPING NETWORK (STRICTLY SEGMENTED BY VALVE + PUMP STATE) */}
           {/* ==================================================================== */}
 
-          {/* 1. STERILE N2 / AIR HEADER */}
+          {/* 1. STERILE N2 / AIR HEADER (PV01 Pressurization & PV08/PV95/PV135 Blanket) */}
           <path d="M 55,75 L 220,75" fill="none" stroke="#0c4a6e" strokeWidth="3" />
+          {/* PV01 -> MV01 High-Pressure Air/N2 Line */}
           <path
             d="M 240,75 L 350,75 L 350,180"
             fill="none"
-            stroke={isN2Mv01 ? 'var(--flow-nitrogen)' : '#1e293b'}
+            stroke={isPv01Open ? 'var(--flow-nitrogen)' : '#1e293b'}
             strokeWidth="3"
-            className={isN2Mv01 ? 'pipe-active-nitrogen' : ''}
+            className={isPv01Open ? 'pipe-active-nitrogen' : ''}
           />
-          {/* N2 Blanket Branch to HV01 & HV02 */}
+          {/* PV08 -> MV01 Sterile N2 Blanket Line */}
+          <path d="M 185,75 L 185,46 L 220,46" fill="none" stroke="#0c4a6e" strokeWidth="2.5" />
           <path
-            d="M 350,75 L 980,75 L 980,140"
+            d="M 240,46 L 368,46 L 368,180"
             fill="none"
-            stroke={isN2Hv ? 'var(--flow-nitrogen)' : '#1e293b'}
+            stroke={isN2BlanketMv01 ? 'var(--flow-nitrogen)' : '#1e293b'}
             strokeWidth="2.5"
-            className={isN2Hv ? 'pipe-active-nitrogen' : ''}
+            className={isN2BlanketMv01 ? 'pipe-active-nitrogen' : ''}
           />
+          {/* Pressurized N2 Header to HV01 (PV95) & HV02 (PV135) */}
+          <path d="M 368,46 L 980,46 L 980,92" fill="none" stroke="#0c4a6e" strokeWidth="2.5" />
+          <path d="M 980,46 L 1065,46 L 1065,345" fill="none" stroke="#0c4a6e" strokeWidth="2.5" />
+          {/* Downstream of PV95 -> HV01 */}
           <path
-            d="M 980,75 L 1065,75 L 1065,400 L 1030,400"
+            d="M 980,112 L 980,140"
             fill="none"
-            stroke={valves.PV135?.actualState === 'open' || (plant.sterileMode && hv02.isSterilized) ? 'var(--flow-nitrogen)' : '#1e293b'}
+            stroke={isN2Hv01 ? 'var(--flow-nitrogen)' : '#1e293b'}
             strokeWidth="2.5"
-            className={valves.PV135?.actualState === 'open' || (plant.sterileMode && hv02.isSterilized) ? 'pipe-active-nitrogen' : ''}
+            className={isN2Hv01 ? 'pipe-active-nitrogen' : ''}
+          />
+          {/* Downstream of PV135 -> HV02 */}
+          <path
+            d="M 1065,365 L 1065,400 L 1030,400"
+            fill="none"
+            stroke={isN2Hv02 ? 'var(--flow-nitrogen)' : '#1e293b'}
+            strokeWidth="2.5"
+            className={isN2Hv02 ? 'pipe-active-nitrogen' : ''}
           />
           <text x="60" y="67" fill="var(--flow-nitrogen)" fontSize="9.5" fontFamily="var(--font-mono)">
             STERILE N2 / AIR HEADER
@@ -1191,6 +1207,7 @@ export const PidMimicScreen: React.FC = () => {
           {/* ==================================================================== */}
           {/* INTERACTIVE SANITARY DIAPHRAGM VALVES */}
           {/* ==================================================================== */}
+          {renderValve('PV08', 220, 36, '#38bdf8', 'top')}
           {renderValve('PV01', 220, 65, '#38bdf8', 'top')}
           {renderValve('PV10', 220, 98, '#06b6d4', 'top')}
           {renderValve('PV14', 220, 132, '#fb923c', 'top')}
